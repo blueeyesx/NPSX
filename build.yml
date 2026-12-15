@@ -1,0 +1,119 @@
+name: NPSX build (Symbian Anna)
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+env:
+  QTSDK_URL: https://github.com/blueeyesx/SDK-Symbian-3-Anna-And-Belle/releases/download/qtsdk-offline-v1.2.1-win-x86/QtSdk-offline-win-x86-v1.2.1.exe
+  GCCE_URL:  https://github.com/blueeyesx/SDK-Symbian-3-Anna-And-Belle/releases/download/gcce4.6.3/arm-2012.03-42-arm-none-symbianelf-i686-mingw32.1.tar.bz2
+  QTSDK_DIR: C:\QtSDK
+  GCCE_DIR:  C:\gcce
+
+jobs:
+  build:
+    runs-on: windows-2019        # 32-bit toolchain/installer; runner lama lebih aman
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # ---------- cache SDK (instalasi SDK lambat) ----------
+      - name: Cache Qt SDK
+        id: cache-qtsdk
+        uses: actions/cache@v4
+        with:
+          path: C:\QtSDK
+          key: qtsdk-1.2.1-win-x86
+
+      - name: Cache GCCE
+        id: cache-gcce
+        uses: actions/cache@v4
+        with:
+          path: C:\gcce
+          key: gcce-4.6.3-arm-2012.03-42
+
+      # ---------- unduh & pasang ----------
+      - name: Install Qt SDK 1.2.1
+        if: steps.cache-qtsdk.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest $env:QTSDK_URL -OutFile qtsdk.exe
+          # Installer lama: jalankan dengan skrip otomatis
+          $p = Start-Process .\qtsdk.exe -ArgumentList '--script', "$PWD\.github\ci\qtsdk-install.qs" -Wait -PassThru
+          Write-Host "exit code: $($p.ExitCode)"
+          if (-not (Test-Path C:\QtSDK\Symbian)) { throw "Qt SDK tidak terpasang (lihat catatan di qtsdk-install.qs)" }
+
+      - name: Install GCCE 4.6.3
+        if: steps.cache-gcce.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          curl -L -o gcce.tar.bz2 "$GCCE_URL"
+          mkdir -p /c/gcce
+          tar -xjf gcce.tar.bz2 -C /c/gcce
+          ls /c/gcce
+
+      - name: Pasang MSYS2 (make, python)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MSYS
+          install: make python
+
+      # ---------- environment toolchain ----------
+      - name: Set PATH
+        shell: pwsh
+        run: |
+          # sesuaikan bila struktur folder hasil ekstrak GCCE berbeda
+          $gcce = (Get-ChildItem C:\gcce -Directory | Select-Object -First 1).FullName
+          if (-not (Test-Path "$gcce\bin")) { $gcce = "C:\gcce" }
+          echo "$gcce\bin" >> $env:GITHUB_PATH
+          echo "GCCE_BIN=$gcce\bin" >> $env:GITHUB_ENV
+          $qt = Get-ChildItem C:\QtSDK\Desktop\Qt -Directory | Select-Object -First 1
+          echo "C:\QtSDK\Symbian\SDKs\Symbian3Qt474\epoc32\tools" >> $env:GITHUB_PATH
+          echo "C:\QtSDK\Symbian\SDKs\Symbian3Qt474\bin" >> $env:GITHUB_PATH
+          echo "C:\QtSDK\Symbian\tools\perl\bin" >> $env:GITHUB_PATH
+          echo "C:\QtSDK\Symbian\tools\sbs\bin" >> $env:GITHUB_PATH
+          echo "EPOCROOT=\QtSDK\Symbian\SDKs\Symbian3Qt474\" >> $env:GITHUB_ENV
+
+      # ---------- core PCSX-ReARMed ----------
+      # Letakkan tree pcsx_rearmed-libretro-devbuild di folder ./pcsx_rearmed di repo
+      - name: Tambal Makefile.libretro (platform=symbian)
+        shell: msys2 {0}
+        run: |
+          python - <<'PY'
+          import re
+          mk = open('pcsx_rearmed/Makefile.libretro').read()
+          if 'platform), symbian' not in mk:
+              blk = [l for l in open('patches/symbian-platform.patch.txt').read().splitlines()
+                     if not l.startswith('#')]
+              block = "\n".join(blk) + "\n\n"
+              mk = mk.replace("# Xbox 360", block + "# Xbox 360", 1)
+              open('pcsx_rearmed/Makefile.libretro', 'w').write(mk)
+          PY
+
+      - name: Build core (static lib)
+        shell: msys2 {0}
+        run: |
+          export PATH="$(cygpath -u "$GCCE_BIN"):$PATH"
+          cd pcsx_rearmed
+          make -f Makefile.libretro platform=symbian -j4
+          mkdir -p ../core/include
+          cp pcsx_rearmed_libretro_symbian.a ../core/libpcsx_rearmed_libretro_symbian.a
+          cp deps/libretro-common/include/libretro.h ../core/include/
+
+      # ---------- aplikasi Qt ----------
+      - name: Build NPSX (.sis)
+        shell: cmd
+        run: |
+          qmake NPSX.pro -spec symbian-sbsv2 -config release -r
+          make release-gcce
+          make sis QT_SIS_CERTIFICATE= QT_SIS_KEY=
+
+      - name: Upload .sis
+        uses: actions/upload-artifact@v4
+        with:
+          name: NPSX-sis
+          path: |
+            *.sis
+            *.sisx
+          if-no-files-found: warn
