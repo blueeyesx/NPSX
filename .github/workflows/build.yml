@@ -51,7 +51,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .wine32/drive_c/QtSDK
-          key: qtsdk-1.2.1-symbian3-wine32-v2
+          key: qtsdk-1.2.1-symbian3-wine32-v3
 
       - name: Cache GCCE
         id: cache-gcce
@@ -104,6 +104,32 @@ jobs:
               subprocess.run(['7z', 'x', '-y', '-o' + dest, p], capture_output=True)
               os.remove(p)
           PY
+            echo "=== Ekstrak arsip SDK Symbian bersarang ===" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
+            # Qt SDK 1.2.1 keeps the actual Symbian platform SDKs in nested
+            # archives under Symbian/cache. Extract the base SDK first, then
+            # apply the Qt/SBS overlays and any further nested packages.
+            for pass in 1 2 3 4; do
+              mapfile -d '' nested < <(find "$DEST/Symbian" -type f -iname '*.7z' -print0 2>/dev/null | sort -z)
+              if [ "${#nested[@]}" -eq 0 ]; then break; fi
+              if [ "$pass" -eq 1 ]; then
+                for archive in "${nested[@]}"; do
+                  if [ "$(basename "$archive")" = "symbian3.7z" ]; then
+                    echo "Extract base SDK: $archive" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
+                    7z x -y -o"$DEST" "$archive" >> "$RUNNER_TEMP/qtsdk-install.log" 2>&1
+                    rm -f "$archive"
+                  fi
+                done
+              fi
+              mapfile -d '' nested < <(find "$DEST/Symbian" -type f -iname '*.7z' -print0 2>/dev/null | sort -z)
+              for archive in "${nested[@]}"; do
+                echo "Extract nested SDK package: $archive" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
+                7z x -y -o"$DEST" "$archive" >> "$RUNNER_TEMP/qtsdk-install.log" 2>&1
+                rm -f "$archive"
+              done
+            done
+            echo "=== Jalur SDK Symbian, epoc32, qmake, makesis ===" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
+            find "$DEST/Symbian" -type d \\( -iname '*Symbian3Qt474*' -o -name epoc32 \\) -print 2>/dev/null | sed -n '1,120p' | tee -a "$RUNNER_TEMP/qtsdk-install.log"
+            find "$DEST/Symbian" -type f \\( -iname qmake.exe -o -iname makesis.exe \\) -print 2>/dev/null | sed -n '1,80p' | tee -a "$RUNNER_TEMP/qtsdk-install.log"
             echo "=== isi $DEST ===" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
             find "$DEST" -maxdepth 4 -type d -print | sed -n '1,150p' | tee -a "$RUNNER_TEMP/qtsdk-install.log"
           fi
