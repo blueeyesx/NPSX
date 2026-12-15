@@ -28,8 +28,8 @@ void CoverFlow::paintEvent(QPaintEvent*) {
     p.setRenderHint(QPainter::SmoothPixmapTransform, true);
     p.fillRect(rect(), Qt::black);
 
-    // Tombol keluar (panah kanan atas seperti Symbian Music Player)
-    QRect exitRect(width() - 42, 6, 34, 34);
+    // Tombol keluar (panah kanan) di bawah barisan judul, menempel di pinggir kanan
+    QRect exitRect(width() - 42, 60, 34, 34);
     p.setPen(QPen(Qt::white, 2.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     p.drawLine(exitRect.left() + 10, exitRect.bottom() - 10, exitRect.right() - 10, exitRect.top() + 10);
     p.drawLine(exitRect.center().x(), exitRect.top() + 10, exitRect.right() - 10, exitRect.top() + 10);
@@ -48,7 +48,7 @@ void CoverFlow::paintEvent(QPaintEvent*) {
     p.setPen(QColor(220, 220, 220));
     QFont f1("Nokia Sans S60", 11);
     p.setFont(f1);
-    p.drawText(QRect(44, 6, width() - 88, 22), Qt::AlignHCenter | Qt::AlignVCenter, "NPSX");
+    p.drawText(QRect(16, 6, width() - 32, 22), Qt::AlignHCenter | Qt::AlignVCenter, "NPSX");
 
     p.setPen(Qt::white);
     QFont f2("Nokia Sans S60", 15, QFont::Bold);
@@ -162,8 +162,8 @@ void CoverFlow::mouseMoveEvent(QMouseEvent* e) {
 }
 
 void CoverFlow::mouseReleaseEvent(QMouseEvent* e) {
-    // Sentuh ikon panah kanan atas untuk keluar aplikasi
-    if (QRect(width() - 48, 0, 48, 48).contains(e->pos())) {
+    // Sentuh ikon panah di kanan bawah barisan judul untuk keluar aplikasi
+    if (QRect(width() - 52, 54, 52, 46).contains(e->pos())) {
         emit quitRequested();
         return;
     }
