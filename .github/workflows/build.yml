@@ -51,7 +51,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .wine32/drive_c/QtSDK
-          key: qtsdk-1.2.1-symbian3-wine32-v3
+          key: qtsdk-1.2.1-symbian3-wine32-v4
 
       - name: Cache GCCE
         id: cache-gcce
@@ -67,14 +67,13 @@ jobs:
           set -euo pipefail
           curl -fL --retry 3 "$QTSDK_URL" -o qtsdk.exe
           mkdir -p "$RUNNER_TEMP/qtsdk-log"
-          # Qt SDK 1.2.1 is a 32-bit Qt Installer Framework package.
-          # Run its unattended controller under the 32-bit Wine prefix.
           {
             xvfb-run -a wine qtsdk.exe --script "$GITHUB_WORKSPACE/NPSX/.github/ci/qtsdk-install.qs" 2>&1 || echo "installer exit: $?"
           } 2>&1 | tee "$RUNNER_TEMP/qtsdk-install.log"
-          if [ ! -d "$WINEPREFIX/drive_c/QtSDK/Symbian/SDKs/Symbian3Qt474" ]; then
-            echo "=== Installer gagal; fallback: ekstrak arsip 7z dari dalam installer ===" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
-            DEST="$WINEPREFIX/drive_c/QtSDK"
+
+          DEST="$WINEPREFIX/drive_c/QtSDK"
+          if [ ! -d "$DEST/Symbian/SDKs/Symbian3Qt474" ]; then
+            echo "=== Fallback: ekstrak arsip 7z dari dalam installer ===" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
             mkdir -p "$DEST" "$RUNNER_TEMP/carve"
             python3 - "$DEST" "$RUNNER_TEMP/carve" <<'PY' 2>&1 | tee -a "$RUNNER_TEMP/qtsdk-install.log"
           import sys, mmap, struct, zlib, subprocess, os
@@ -98,45 +97,56 @@ jobs:
           for n, (i, total) in enumerate(found):
               p = os.path.join(work, '%03d.7z' % n)
               with open(p, 'wb') as o: o.write(mm[i:i+total])
-              r = subprocess.run(['7z', 'l', '-slt', p], capture_output=True, text=True)
-              paths = [l[7:] for l in r.stdout.splitlines() if l.startswith('Path = ')][1:6]
-              print('%03d offset=%d ukuran=%d contoh=%s' % (n, i, total, paths))
               subprocess.run(['7z', 'x', '-y', '-o' + dest, p], capture_output=True)
               os.remove(p)
           PY
-            echo "=== Ekstrak arsip SDK Symbian bersarang ===" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
-            # Qt SDK 1.2.1 keeps the actual Symbian platform SDKs in nested
-            # archives under Symbian/cache. Extract the base SDK first, then
-            # apply the Qt/SBS overlays and any further nested packages.
+
+            echo "=== Ekstrak arsip SDK Symbian bersarang ke $DEST/Symbian ===" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
+            mkdir -p "$DEST/Symbian"
+            extract_nested() {
+              local archive="$1"
+              local first_entry
+              first_entry="$(7z l -slt "$archive" 2>/dev/null | sed -n 's/^Path = //p' | sed -n '2p')"
+              local out_dir="$DEST/Symbian"
+              if [[ "$first_entry" == Symbian/* || "$first_entry" == Symbian\\* ]]; then
+                out_dir="$DEST"
+              fi
+              echo "Extract $(basename "$archive") -> $out_dir (contoh: $first_entry)" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
+              7z x -y -o"$out_dir" "$archive" >> "$RUNNER_TEMP/qtsdk-install.log" 2>&1
+              rm -f "$archive"
+            }
+
             for pass in 1 2 3 4; do
               mapfile -d '' nested < <(find "$DEST/Symbian" -type f -iname '*.7z' -print0 2>/dev/null | sort -z)
               if [ "${#nested[@]}" -eq 0 ]; then break; fi
               if [ "$pass" -eq 1 ]; then
                 for archive in "${nested[@]}"; do
                   if [ "$(basename "$archive")" = "symbian3.7z" ]; then
-                    echo "Extract base SDK: $archive" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
-                    7z x -y -o"$DEST" "$archive" >> "$RUNNER_TEMP/qtsdk-install.log" 2>&1
-                    rm -f "$archive"
+                    extract_nested "$archive"
                   fi
                 done
               fi
               mapfile -d '' nested < <(find "$DEST/Symbian" -type f -iname '*.7z' -print0 2>/dev/null | sort -z)
               for archive in "${nested[@]}"; do
-                echo "Extract nested SDK package: $archive" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
-                7z x -y -o"$DEST" "$archive" >> "$RUNNER_TEMP/qtsdk-install.log" 2>&1
-                rm -f "$archive"
+                extract_nested "$archive"
               done
             done
-            echo "=== Jalur SDK Symbian, epoc32, qmake, makesis ===" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
-            find "$DEST/Symbian" -type d \( -iname '*Symbian3Qt474*' -o -name epoc32 \) -print 2>/dev/null | sed -n '1,120p' | tee -a "$RUNNER_TEMP/qtsdk-install.log"
-            find "$DEST/Symbian" -type f \( -iname qmake.exe -o -iname makesis.exe \) -print 2>/dev/null | sed -n '1,80p' | tee -a "$RUNNER_TEMP/qtsdk-install.log"
-            echo "=== isi $DEST ===" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
-            find "$DEST" -maxdepth 4 -type d -print | sed -n '1,150p' | tee -a "$RUNNER_TEMP/qtsdk-install.log"
+
+            # Pastikan folder Symbian3Qt474 berada di $DEST/Symbian/SDKs/Symbian3Qt474
+            FOUND_SDK="$(find "$DEST" -maxdepth 4 -type d -iname 'Symbian3Qt474' -print -quit 2>/dev/null || true)"
+            if [ -n "$FOUND_SDK" ] && [ "$FOUND_SDK" != "$DEST/Symbian/SDKs/Symbian3Qt474" ]; then
+              mkdir -p "$DEST/Symbian/SDKs"
+              mv "$FOUND_SDK" "$DEST/Symbian/SDKs/Symbian3Qt474"
+            fi
+
+            echo "=== Hasil pencarian SDK Symbian, qmake, makesis ===" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
+            find "$DEST/Symbian" -maxdepth 4 -type d -print 2>/dev/null | sed -n '1,120p' | tee -a "$RUNNER_TEMP/qtsdk-install.log"
+            find "$DEST/Symbian" -type f \( -iname qmake.exe -o -iname makesis.exe -o -iname sbs.bat \) -print 2>/dev/null | sed -n '1,80p' | tee -a "$RUNNER_TEMP/qtsdk-install.log"
           fi
+
           wineserver -w
-          test -d "$WINEPREFIX/drive_c/QtSDK/Symbian/SDKs/Symbian3Qt474" || {
+          test -d "$DEST/Symbian/SDKs/Symbian3Qt474" || {
             echo "Qt SDK Symbian3Qt474 was not installed."
-            find "$WINEPREFIX/drive_c/QtSDK" -maxdepth 5 -type d -print 2>/dev/null | sed -n '1,200p' || true
             exit 1
           }
 
@@ -185,8 +195,8 @@ jobs:
           test -f pcsx_rearmed/Makefile.libretro
           test -f pcsx_rearmed/deps/libretro-common/include/libretro.h
           test -d "$WINEPREFIX/drive_c/QtSDK/Symbian/SDKs/Symbian3Qt474"
-          find "$WINEPREFIX/drive_c/QtSDK" -iname qmake.exe -print
-          find "$WINEPREFIX/drive_c/QtSDK" -iname makesis.exe -print | sed -n '1,20p'
+          find "$WINEPREFIX/drive_c/QtSDK/Symbian" -iname qmake.exe -print
+          find "$WINEPREFIX/drive_c/QtSDK/Symbian" -iname makesis.exe -print | sed -n '1,20p'
 
       - name: Add Nokia E6 Symbian target to upstream Makefile
         shell: bash
@@ -233,22 +243,47 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          SDK="$WINEPREFIX/drive_c/QtSDK/Symbian/SDKs/Symbian3Qt474"
+          QTSDK="$WINEPREFIX/drive_c/QtSDK"
+          SDK="$QTSDK/Symbian/SDKs/Symbian3Qt474"
           QMAKE="$(find "$SDK" -iname qmake.exe -print -quit)"
-          MAKE="$(find "$WINEPREFIX/drive_c/QtSDK" -iname mingw32-make.exe -print -quit)"
+          MAKE="$(find "$QTSDK" -iname mingw32-make.exe -print -quit)"
           if [ -z "$QMAKE" ]; then echo "qmake.exe not found in installed Qt SDK"; exit 1; fi
           if [ -z "$MAKE" ]; then
-            MAKE="$(find "$WINEPREFIX/drive_c/QtSDK" -iname make.exe -print -quit)"
+            MAKE="$(find "$QTSDK" -iname make.exe -print -quit)"
           fi
           if [ -z "$MAKE" ]; then echo "Qt SDK make.exe not found"; exit 1; fi
-          WIN_WORKSPACE="$(winepath -w "$GITHUB_WORKSPACE/NPSX")"
+
+          # Tulis qt.conf di sebelah qmake.exe agar path mkspecs & epoc32 terbaca otomatis
+          cat > "$(dirname "$QMAKE")/qt.conf" <<'EOF'
+          [Paths]
+          Prefix = C:/QtSDK/Symbian/SDKs/Symbian3Qt474
+          EOF
+
+          # Buat icon.svg fallback jika belum ada di repo (dibutuhkan mifconv dari NPSX.pro)
+          if [ ! -f "$GITHUB_WORKSPACE/NPSX/icon.svg" ]; then
+            cat > "$GITHUB_WORKSPACE/NPSX/icon.svg" <<'EOF'
+          <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+            <rect width="64" height="64" rx="12" fill="#182232"/>
+            <text x="32" y="39" font-family="sans-serif" font-size="18" font-weight="bold" fill="#ffffff" text-anchor="middle">PSX</text>
+          </svg>
+          EOF
+          fi
+
+          # Salin proyek ke C:\NPSX agar berada di drive C: yang sama dengan EPOCROOT
+          rm -rf "$WINEPREFIX/drive_c/NPSX"
+          cp -r "$GITHUB_WORKSPACE/NPSX" "$WINEPREFIX/drive_c/NPSX"
+
           WIN_QMAKE="$(winepath -w "$QMAKE")"
           WIN_MAKE="$(winepath -w "$MAKE")"
-          WIN_SDK='C:\QtSDK\Symbian\SDKs\Symbian3Qt474'
-          xvfb-run -a wine cmd /c "set EPOCROOT=$WIN_SDK\\ && cd /d $WIN_WORKSPACE && $WIN_QMAKE NPSX.pro -spec symbian-sbsv2 -config release && $WIN_MAKE release-gcce && $WIN_MAKE sis QT_SIS_CERTIFICATE= QT_SIS_KEY="
+          WIN_GCCE="$(winepath -w "$GCCE_BIN")"
+          WIN_EXTRA_PATH="C:\\QtSDK\\Symbian\\SDKs\\Symbian3Qt474\\bin;C:\\QtSDK\\Symbian\\SDKs\\Symbian3Qt474\\epoc32\\tools;C:\\QtSDK\\Symbian\\tools\\sbs\\bin;C:\\QtSDK\\Symbian\\tools\\perl\\bin;C:\\QtSDK\\mingw\\bin;$WIN_GCCE"
+
+          xvfb-run -a wine cmd /c "set EPOCROOT=\QtSDK\Symbian\SDKs\Symbian3Qt474\ && set SBS_HOME=C:\QtSDK\Symbian\tools\sbs && set PATH=$WIN_EXTRA_PATH;%PATH% && cd /d C:\NPSX && \"$WIN_QMAKE\" NPSX.pro -spec symbian-sbsv2 -config release && \"$WIN_MAKE\" release-gcce && \"$WIN_MAKE\" sis QT_SIS_CERTIFICATE= QT_SIS_KEY="
           wineserver -w
-          find NPSX -type f \( -iname '*.sis' -o -iname '*.sisx' \) -print
-          test -n "$(find NPSX -type f \( -iname '*.sis' -o -iname '*.sisx' \) -print -quit)"
+
+          find "$WINEPREFIX/drive_c/NPSX" -type f \( -iname '*.sis' -o -iname '*.sisx' \) -exec cp -v {} "$GITHUB_WORKSPACE/NPSX/" \;
+          find "$GITHUB_WORKSPACE/NPSX" -maxdepth 2 -type f \( -iname '*.sis' -o -iname '*.sisx' \) -print
+          test -n "$(find "$GITHUB_WORKSPACE/NPSX" -maxdepth 2 -type f \( -iname '*.sis' -o -iname '*.sisx' \) -print -quit)"
 
       - name: Upload NPSX SIS artifact
         uses: actions/upload-artifact@v4
