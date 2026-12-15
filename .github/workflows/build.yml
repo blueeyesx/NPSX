@@ -69,7 +69,13 @@ jobs:
           mkdir -p "$RUNNER_TEMP/qtsdk-log"
           # Qt SDK 1.2.1 is a 32-bit Qt Installer Framework package.
           # Run its unattended controller under the 32-bit Wine prefix.
-          xvfb-run -a wine qtsdk.exe --script "$GITHUB_WORKSPACE/NPSX/.github/ci/qtsdk-install.qs" -v             2>&1 | tee "$RUNNER_TEMP/qtsdk-install.log"
+          {
+            xvfb-run -a wine qtsdk.exe --script "$GITHUB_WORKSPACE/NPSX/.github/ci/qtsdk-install.qs" 2>&1 || echo "installer exit: $?"
+          } 2>&1 | tee "$RUNNER_TEMP/qtsdk-install.log"
+          if [ ! -d "$WINEPREFIX/drive_c/QtSDK/Symbian/SDKs/Symbian3Qt474" ]; then
+            echo "=== opsi yang dikenali installer ===" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
+            xvfb-run -a wine qtsdk.exe --help 2>&1 | tee -a "$RUNNER_TEMP/qtsdk-install.log" || true
+          fi
           wineserver -w
           test -d "$WINEPREFIX/drive_c/QtSDK/Symbian/SDKs/Symbian3Qt474" || {
             echo "Qt SDK Symbian3Qt474 was not installed."
