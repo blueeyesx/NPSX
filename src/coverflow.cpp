@@ -4,6 +4,8 @@
 #include <QMouseEvent>
 #include <cmath>
 
+static bool s_scrub = false;
+
 CoverFlow::CoverFlow(QWidget* p) : QWidget(p), m_pos(0), m_target(0), m_drag(false), m_pressPos(0) {
     connect(&m_t, SIGNAL(timeout()), SLOT(tick()));
     m_t.start(33);
@@ -44,17 +46,19 @@ void CoverFlow::paintEvent(QPaintEvent*) {
 
     int idx = qBound(0, (int)floor(m_target + 0.5), m_games.size() - 1);
 
-    // Header 2 baris: baris kecil di atas + judul game besar & tebal di bawahnya
-    p.setPen(QColor(220, 220, 220));
-    QFont f1("Nokia Sans S60", 11);
-    p.setFont(f1);
-    p.drawText(QRect(16, 6, width() - 32, 22), Qt::AlignHCenter | Qt::AlignVCenter, "NPSX");
+    // Header 2 baris: disembunyikan sementara saat jari menggeser bilah alfabet bawah
+    if (!s_scrub) {
+        p.setPen(QColor(220, 220, 220));
+        QFont f1("Nokia Sans S60", 11);
+        p.setFont(f1);
+        p.drawText(QRect(16, 6, width() - 32, 22), Qt::AlignHCenter | Qt::AlignVCenter, "NPSX");
 
-    p.setPen(Qt::white);
-    QFont f2("Nokia Sans S60", 15, QFont::Bold);
-    p.setFont(f2);
-    p.drawText(QRect(16, 28, width() - 32, 28), Qt::AlignHCenter | Qt::AlignVCenter,
-               QFontMetrics(f2).elidedText(m_games[idx].title, Qt::ElideRight, width() - 32));
+        p.setPen(Qt::white);
+        QFont f2("Nokia Sans S60", 15, QFont::Bold);
+        p.setFont(f2);
+        p.drawText(QRect(16, 28, width() - 32, 28), Qt::AlignHCenter | Qt::AlignVCenter,
+                   QFontMetrics(f2).elidedText(m_games[idx].title, Qt::ElideRight, width() - 32));
+    }
 
     // Ukuran sampul besar di tengah (proporsional untuk layar 4:3 Nokia E6)
     int cs = qMin((int)(height() * 0.64), (int)(width() * 0.50));
@@ -109,16 +113,36 @@ void CoverFlow::paintEvent(QPaintEvent*) {
         p.setOpacity(1.0);
     }
 
-    // Indikator kapsul (pill) di bagian bawah tengah layar
-    int pillW = 46, pillH = 8;
-    int trackW = 120;
+    // Pop-up kotak gelap + huruf alfabet besar saat menggeser bilah bawah
+    if (s_scrub) {
+        int box = (int)(cs * 0.56);
+        QRect boxRect(cx - box / 2, cy - box / 2, box, box);
+        p.setOpacity(0.78);
+        p.fillRect(boxRect, QColor(32, 34, 38));
+        p.setOpacity(1.0);
+
+        QString trimmed = m_games[idx].title.trimmed();
+        QChar first = trimmed.isEmpty() ? QChar('#') : trimmed.at(0).toUpper();
+        if (!first.isLetter()) first = QChar('#');
+
+        QFont fAlpha("Nokia Sans S60");
+        fAlpha.setPixelSize((int)(box * 0.72));
+        fAlpha.setBold(true);
+        p.setFont(fAlpha);
+        p.setPen(Qt::white);
+        p.drawText(boxRect, Qt::AlignCenter, QString(first));
+    }
+
+    // Bilah kapsul (pill scrubber) di bagian bawah tengah layar
+    int pillW = 52, pillH = 9;
+    int trackW = 160;
     qreal ratio = (m_games.size() > 1) ? (m_pos / (m_games.size() - 1)) : 0.5;
     int pillX = (width() - trackW) / 2 + (int)((trackW - pillW) * qBound((qreal)0.0, ratio, (qreal)1.0));
     int pillY = height() - 18;
 
-    p.setOpacity(0.55);
-    p.setPen(QPen(QColor(180, 200, 220), 1));
-    p.setBrush(QColor(110, 135, 160));
+    p.setOpacity(s_scrub ? 0.90 : 0.55);
+    p.setPen(QPen(s_scrub ? Qt::white : QColor(180, 200, 220), 1));
+    p.setBrush(s_scrub ? QColor(175, 195, 215) : QColor(110, 135, 160));
     p.drawRoundedRect(QRect(pillX, pillY, pillW, pillH), 4, 4);
     p.setOpacity(1.0);
 }
@@ -150,9 +174,28 @@ void CoverFlow::mousePressEvent(QMouseEvent* e) {
     m_press = e->pos();
     m_pressPos = m_target;
     m_drag = false;
+
+    // Deteksi sentuhan pada area bilah gulir cepat di bagian bawah tengah
+    int touchW = 240;
+    QRect scrubZone((width() - touchW) / 2, height() - 38, touchW, 38);
+    if (!m_games.isEmpty() && scrubZone.contains(e->pos())) {
+        s_scrub = true;
+        int trackW = 160;
+        qreal ratio = (qreal)(e->pos().x() - (width() - trackW) / 2) / (qreal)trackW;
+        m_pos = m_target = qBound((qreal)0, ratio * (m_games.size() - 1), (qreal)m_games.size() - 1);
+        update();
+    }
 }
 
 void CoverFlow::mouseMoveEvent(QMouseEvent* e) {
+    if (s_scrub && !m_games.isEmpty()) {
+        int trackW = 160;
+        qreal ratio = (qreal)(e->pos().x() - (width() - trackW) / 2) / (qreal)trackW;
+        m_pos = m_target = qBound((qreal)0, ratio * (m_games.size() - 1), (qreal)m_games.size() - 1);
+        update();
+        return;
+    }
+
     int dx = e->pos().x() - m_press.x();
     if (abs(dx) > 12) m_drag = true;
     if (m_drag && !m_games.isEmpty()) {
@@ -162,6 +205,14 @@ void CoverFlow::mouseMoveEvent(QMouseEvent* e) {
 }
 
 void CoverFlow::mouseReleaseEvent(QMouseEvent* e) {
+    if (s_scrub) {
+        s_scrub = false;
+        if (!m_games.isEmpty())
+            m_target = qBound((qreal)0, floor(m_target + 0.5), (qreal)m_games.size() - 1);
+        update();
+        return;
+    }
+
     // Sentuh ikon panah di kanan bawah barisan judul untuk keluar aplikasi
     if (QRect(width() - 52, 54, 52, 46).contains(e->pos())) {
         emit quitRequested();
