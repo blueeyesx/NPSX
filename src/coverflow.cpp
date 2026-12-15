@@ -27,7 +27,8 @@ void CoverFlow::tick() {
 void CoverFlow::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
-    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    // Aktifkan smoothing penuh saat diam; matikan sementara saat digeser cepat agar ringan di ARM11
+    p.setRenderHint(QPainter::SmoothPixmapTransform, !m_drag && !s_scrub);
     p.fillRect(rect(), Qt::black);
 
     // Tombol keluar (panah kanan) di bawah barisan judul, menempel di pinggir kanan
@@ -60,8 +61,8 @@ void CoverFlow::paintEvent(QPaintEvent*) {
                    QFontMetrics(f2).elidedText(m_games[idx].title, Qt::ElideRight, width() - 32));
     }
 
-    // Ukuran sampul besar di tengah (proporsional untuk layar 4:3 Nokia E6)
-    int cs = qMin((int)(height() * 0.64), (int)(width() * 0.50));
+    // Ukuran sampul 320x320 px pada layar 640x480 Nokia E6
+    int cs = qMin((int)(height() * 0.67), (int)(width() * 0.50));
     int cx = width() / 2;
     int cy = height() * 54 / 100;
 
@@ -100,22 +101,27 @@ void CoverFlow::paintEvent(QPaintEvent*) {
             p.drawEllipse(r.center(), w * 0.06, h * 0.06);
         }
 
-        // Efek refleksi cermin di bawah setiap sampul
-        qreal refH = h * 0.22;
-        QRectF rr(r.left(), r.bottom() + 2, r.width(), refH);
-        p.setOpacity(qMax((qreal)0.06, 0.22 - 0.04 * absOff));
-        if (!m_games[i].cover.isNull()) {
-            QPixmap mirrored = m_games[i].cover.transformed(QTransform().scale(1, -1));
-            p.drawPixmap(rr, mirrored, QRectF(0, 0, mirrored.width(), mirrored.height() * 0.22));
-        } else {
-            p.fillRect(rr, QColor(45, 48, 54));
+        // Optimasi refleksi: hanya render untuk 3 sampul terdepan & balik potongan bawahnya saja
+        if (absOff <= 1.5) {
+            qreal refH = h * 0.18;
+            QRectF rr(r.left(), r.bottom() + 2, r.width(), refH);
+            p.setOpacity(qMax((qreal)0.06, 0.22 - 0.08 * absOff));
+            if (!m_games[i].cover.isNull()) {
+                int srcH = m_games[i].cover.height();
+                int stripH = qMax(1, (int)(srcH * 0.18));
+                QPixmap bottomStrip = m_games[i].cover.copy(0, srcH - stripH, m_games[i].cover.width(), stripH);
+                QPixmap mirrored = bottomStrip.transformed(QTransform().scale(1, -1));
+                p.drawPixmap(rr, mirrored, QRectF(mirrored.rect()));
+            } else {
+                p.fillRect(rr, QColor(45, 48, 54));
+            }
         }
         p.setOpacity(1.0);
     }
 
     // Pop-up kotak gelap + huruf alfabet besar saat menggeser bilah bawah
     if (s_scrub) {
-        int box = (int)(cs * 0.56);
+        int box = (int)(cs * 0.54);
         QRect boxRect(cx - box / 2, cy - box / 2, box, box);
         p.setOpacity(0.78);
         p.fillRect(boxRect, QColor(32, 34, 38));
@@ -138,7 +144,7 @@ void CoverFlow::paintEvent(QPaintEvent*) {
     int trackW = 160;
     qreal ratio = (m_games.size() > 1) ? (m_pos / (m_games.size() - 1)) : 0.5;
     int pillX = (width() - trackW) / 2 + (int)((trackW - pillW) * qBound((qreal)0.0, ratio, (qreal)1.0));
-    int pillY = height() - 18;
+    int pillY = height() - 16;
 
     p.setOpacity(s_scrub ? 0.90 : 0.55);
     p.setPen(QPen(s_scrub ? Qt::white : QColor(180, 200, 220), 1));
@@ -177,7 +183,7 @@ void CoverFlow::mousePressEvent(QMouseEvent* e) {
 
     // Deteksi sentuhan pada area bilah gulir cepat di bagian bawah tengah
     int touchW = 240;
-    QRect scrubZone((width() - touchW) / 2, height() - 38, touchW, 38);
+    QRect scrubZone((width() - touchW) / 2, height() - 36, touchW, 36);
     if (!m_games.isEmpty() && scrubZone.contains(e->pos())) {
         s_scrub = true;
         int trackW = 160;
@@ -214,7 +220,7 @@ void CoverFlow::mouseReleaseEvent(QMouseEvent* e) {
     }
 
     // Sentuh ikon panah di kanan bawah barisan judul untuk keluar aplikasi
-    if (QRect(width() - 52, 54, 52, 46).contains(e->pos())) {
+    if (QRect(width() - 52, 54, 52, 44).contains(e->pos())) {
         emit quitRequested();
         return;
     }
@@ -224,7 +230,7 @@ void CoverFlow::mouseReleaseEvent(QMouseEvent* e) {
         return;
     }
     int cur = (int)floor(m_target + 0.5);
-    int cs = qMin((int)(height() * 0.64), (int)(width() * 0.50));
+    int cs = qMin((int)(height() * 0.67), (int)(width() * 0.50));
     int cx = width() / 2;
 
     if (qAbs(e->pos().x() - cx) < cs / 2)
