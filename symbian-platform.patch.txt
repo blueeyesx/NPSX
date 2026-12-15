@@ -1,0 +1,27 @@
+# Tambahkan blok ini di Makefile.libretro, tepat SEBELUM baris "# Xbox 360"
+# (diturunkan dari target "ctr"/3DS: CPU ARM11 ARMv6k + VFP, tanpa NEON, tanpa mmap)
+# Pakai tree dari pcsx_rearmed-libretro-devbuild.zip (deps/ sudah lengkap).
+#
+# Build: make -f Makefile.libretro platform=symbian -j4
+# Hasil : pcsx_rearmed_libretro_symbian.a  (static lib, di-link ke frontend Qt)
+
+else ifeq ($(platform), symbian)
+	TARGET := $(TARGET_NAME)_libretro_symbian.a
+	CC = arm-none-symbianelf-gcc
+	CXX = arm-none-symbianelf-g++
+	AR = arm-none-symbianelf-ar
+	CFLAGS += -DARM11 -D__SYMBIAN32__ -DNO_DYLIB -DHAVE_UNISTD_H
+	CFLAGS += -DGPU_UNAI_USE_FLOATMATH
+	CFLAGS += -march=armv6k -mtune=arm1176jzf-s -mfloat-abi=softfp -mfpu=vfp -marm
+	CFLAGS += -fomit-frame-pointer -Wno-format
+	OBJS += deps/arm-mem/memcpymove-v6l.o
+	OBJS += deps/arm-mem/memset-v6l.o
+	BUILTIN_GPU = unai
+	DYNAREC = ari64     # kalau crash di Symbian: ganti DYNAREC = 0 (interpreter)
+	ARCH = arm
+	PARTIAL_LINKING = 1
+	NO_POSIX_MEMALIGN := 1
+	NO_MMAP := 1
+	HAVE_PHYSICAL_CDROM = 0
+	HAVE_NEON_ASM = 0
+	NDRC_THREAD := 0
