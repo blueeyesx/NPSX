@@ -1,0 +1,34 @@
+#pragma once
+#include <QString>
+#include <QImage>
+#include <QByteArray>
+#include <QMap>
+#include "libretro.h"
+
+// Pembungkus tipis libretro API (core di-link statis).
+class Core {
+public:
+    static Core& get();
+    bool load(const QString& isoPath, const QString& sysDir, const QString& saveDir);
+    void unload();
+    void runFrame();                 // satu frame emulasi
+    void setButton(unsigned id, bool down);
+    const QImage& frame() const { return m_frame; }
+    bool running() const { return m_running; }
+    double fps() const { return m_fps; }
+
+    // callback libretro (public krn dipanggil C)
+    static bool envCb(unsigned cmd, void* data);
+    static void videoCb(const void* d, unsigned w, unsigned h, size_t pitch);
+    static void audioCb(int16_t, int16_t);
+    static size_t audioBatchCb(const int16_t* d, size_t frames);
+    static void pollCb();
+    static int16_t inputCb(unsigned port, unsigned dev, unsigned idx, unsigned id);
+private:
+    Core() : m_running(false), m_fmt(RETRO_PIXEL_FORMAT_RGB565), m_fps(60.0) { for(int i=0;i<16;i++) m_pad[i]=0; }
+    bool m_running; int m_fmt; double m_fps;
+    QImage m_frame; QByteArray m_sys, m_save;
+    int m_pad[16];
+    QMap<QByteArray, QByteArray> m_vars;
+    friend class AudioOut;
+};
