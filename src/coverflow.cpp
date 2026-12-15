@@ -3,69 +3,181 @@
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <cmath>
+
 CoverFlow::CoverFlow(QWidget* p) : QWidget(p), m_pos(0), m_target(0), m_drag(false), m_pressPos(0) {
-    connect(&m_t, SIGNAL(timeout()), SLOT(tick())); m_t.start(33);
+    connect(&m_t, SIGNAL(timeout()), SLOT(tick()));
+    m_t.start(33);
 }
+
 void CoverFlow::tick() {
     qreal d = m_target - m_pos;
-    if (fabs(d) < 0.01) { if (m_pos != m_target) { m_pos = m_target; update(); } return; }
-    m_pos += d * 0.3; update();
+    if (fabs(d) < 0.01) {
+        if (m_pos != m_target) {
+            m_pos = m_target;
+            update();
+        }
+        return;
+    }
+    m_pos += d * 0.3;
+    update();
 }
+
 void CoverFlow::paintEvent(QPaintEvent*) {
-    QPainter p(this); p.fillRect(rect(), Qt::black);
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    p.fillRect(rect(), Qt::black);
+
+    // Tombol keluar (panah kanan atas seperti Symbian Music Player)
+    QRect exitRect(width() - 42, 6, 34, 34);
+    p.setPen(QPen(Qt::white, 2.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.drawLine(exitRect.left() + 10, exitRect.bottom() - 10, exitRect.right() - 10, exitRect.top() + 10);
+    p.drawLine(exitRect.center().x(), exitRect.top() + 10, exitRect.right() - 10, exitRect.top() + 10);
+    p.drawLine(exitRect.right() - 10, exitRect.top() + 10, exitRect.right() - 10, exitRect.center().y());
+
     if (m_games.isEmpty()) {
-        p.setPen(Qt::white); p.drawText(rect(), Qt::AlignCenter | Qt::TextWordWrap,
-            "Tidak ada game.\nTaruh .cue/.bin/.iso/.chd di E:\\PS1\\ atau C:\\Data\\PS1\\"); return; }
+        p.setPen(Qt::white);
+        p.drawText(rect(), Qt::AlignCenter | Qt::TextWordWrap,
+            "Tidak ada game.\nTaruh .cue/.bin/.iso/.chd di E:\\PS1\\ atau C:\\Data\\PS1\\");
+        return;
+    }
+
     int idx = qBound(0, (int)floor(m_target + 0.5), m_games.size() - 1);
-    // judul: baris kecil + baris besar, seperti pemutar musik
+
+    // Header 2 baris: baris kecil di atas + judul game besar & tebal di bawahnya
+    p.setPen(QColor(220, 220, 220));
+    QFont f1("Nokia Sans S60", 11);
+    p.setFont(f1);
+    p.drawText(QRect(44, 6, width() - 88, 22), Qt::AlignHCenter | Qt::AlignVCenter, "NPSX");
+
     p.setPen(Qt::white);
-    QFont f1("Nokia Sans S60", 11); p.setFont(f1);
-    p.drawText(QRect(0, 4, width(), 22), Qt::AlignHCenter, "NPSX");
-    QFont f2("Nokia Sans S60", 16, QFont::Bold); p.setFont(f2);
-    p.drawText(QRect(10, 26, width() - 20, 30), Qt::AlignHCenter,
-               QFontMetrics(f2).elidedText(m_games[idx].title, Qt::ElideRight, width() - 20));
-    int cs = coverSize(), cy = height() * 58 / 100, cx = width() / 2;
-    // gambar dari yang terjauh ke tengah
-    int lo = qMax(0, idx - 3), hi = qMin(m_games.size() - 1, idx + 3);
-    QList<int> order; for (int i = lo; i < idx; i++) order << i;
-    for (int i = hi; i > idx; i--) order << i; order << idx;
+    QFont f2("Nokia Sans S60", 15, QFont::Bold);
+    p.setFont(f2);
+    p.drawText(QRect(16, 28, width() - 32, 28), Qt::AlignHCenter | Qt::AlignVCenter,
+               QFontMetrics(f2).elidedText(m_games[idx].title, Qt::ElideRight, width() - 32));
+
+    // Ukuran sampul besar di tengah (proporsional untuk layar 4:3 Nokia E6)
+    int cs = qMin((int)(height() * 0.64), (int)(width() * 0.50));
+    int cx = width() / 2;
+    int cy = height() * 54 / 100;
+
+    // Gambar dari kartu terjauh (kiri & kanan) menuju kartu tengah
+    int lo = qMax(0, idx - 4), hi = qMin(m_games.size() - 1, idx + 4);
+    QList<int> order;
+    for (int i = lo; i < idx; i++) order << i;
+    for (int i = hi; i > idx; i--) order << i;
+    order << idx;
+
     foreach (int i, order) {
-        qreal off = i - m_pos, a = qMin(fabs(off), (qreal)1.0);
-        qreal w = cs * (1.0 - 0.45 * a), h = cs * (1.0 - 0.25 * a);
-        qreal x = cx + off * cs * 0.42 + (off > 0 ? 1 : (off < 0 ? -1 : 0)) * a * cs * 0.35;
-        QRectF r(x - w / 2, cy - h / 2, w, h);
-        p.setOpacity(1.0 - 0.15 * qMin(fabs(off), (qreal)3));
-        p.drawPixmap(r, m_games[i].cover, QRectF(m_games[i].cover.rect()));
-        // refleksi sederhana
-        p.setOpacity(0.18); QRectF rr(r.left(), r.bottom() + 2, r.width(), r.height() * 0.25);
-        p.drawPixmap(rr, m_games[i].cover.transformed(QTransform().scale(1, -1)),
-                     QRectF(0, 0, m_games[i].cover.width(), m_games[i].cover.height() * 0.25));
+        qreal off = i - m_pos;
+        qreal absOff = fabs(off);
+
+        // Skala mengecil tipis agar kartu samping menumpuk rapat di belakang
+        qreal scale = qMax((qreal)0.72, 1.0 - 0.06 * absOff);
+        qreal w = cs * scale;
+        qreal h = cs * scale;
+
+        // Jarak tumpukan horizontal rapat seperti kartu di Nokia Music Player
+        qreal step = cs * 0.17;
+        qreal x = cx + off * step;
+        QRectF r(x - w / 2.0, cy - h / 2.0, w, h);
+
+        // Kartu di belakang sedikit lebih gelap agar sampul aktif menonjol
+        p.setOpacity(qMax((qreal)0.35, 1.0 - 0.16 * absOff));
+
+        if (!m_games[i].cover.isNull()) {
+            p.drawPixmap(r, m_games[i].cover, QRectF(m_games[i].cover.rect()));
+        } else {
+            // Placeholder kotak abu-abu gelap jika game belum punya cover
+            p.fillRect(r, QColor(55, 58, 64));
+            p.setPen(QColor(110, 115, 125));
+            p.drawRect(r);
+            p.drawEllipse(r.center(), w * 0.22, h * 0.22);
+            p.drawEllipse(r.center(), w * 0.06, h * 0.06);
+        }
+
+        // Efek refleksi cermin di bawah setiap sampul
+        qreal refH = h * 0.22;
+        QRectF rr(r.left(), r.bottom() + 2, r.width(), refH);
+        p.setOpacity(qMax((qreal)0.06, 0.22 - 0.04 * absOff));
+        if (!m_games[i].cover.isNull()) {
+            QPixmap mirrored = m_games[i].cover.transformed(QTransform().scale(1, -1));
+            p.drawPixmap(rr, mirrored, QRectF(0, 0, mirrored.width(), mirrored.height() * 0.22));
+        } else {
+            p.fillRect(rr, QColor(45, 48, 54));
+        }
         p.setOpacity(1.0);
     }
+
+    // Indikator kapsul (pill) di bagian bawah tengah layar
+    int pillW = 46, pillH = 8;
+    int trackW = 120;
+    qreal ratio = (m_games.size() > 1) ? (m_pos / (m_games.size() - 1)) : 0.5;
+    int pillX = (width() - trackW) / 2 + (int)((trackW - pillW) * qBound((qreal)0.0, ratio, (qreal)1.0));
+    int pillY = height() - 18;
+
+    p.setOpacity(0.55);
+    p.setPen(QPen(QColor(180, 200, 220), 1));
+    p.setBrush(QColor(110, 135, 160));
+    p.drawRoundedRect(QRect(pillX, pillY, pillW, pillH), 4, 4);
+    p.setOpacity(1.0);
 }
+
 void CoverFlow::keyPressEvent(QKeyEvent* e) {
     int n = m_games.size();
     switch (e->key()) {
-    case Qt::Key_Left:  if (n) m_target = qMax((qreal)0, floor(m_target + 0.5) - 1); break;
-    case Qt::Key_Right: if (n) m_target = qMin((qreal)n - 1, floor(m_target + 0.5) + 1); break;
-    case Qt::Key_Return: case Qt::Key_Enter: case Qt::Key_Select:
-        if (n) emit launch(m_games[qBound(0, (int)floor(m_target + 0.5), n - 1)].path); break;
-    case Qt::Key_Backspace: case Qt::Key_Escape: emit quitRequested(); break;   // Backspace = Keluar
-    default: QWidget::keyPressEvent(e);
+    case Qt::Key_Left:
+        if (n) m_target = qMax((qreal)0, floor(m_target + 0.5) - 1);
+        break;
+    case Qt::Key_Right:
+        if (n) m_target = qMin((qreal)n - 1, floor(m_target + 0.5) + 1);
+        break;
+    case Qt::Key_Return:
+    case Qt::Key_Enter:
+    case Qt::Key_Select:
+        if (n) emit launch(m_games[qBound(0, (int)floor(m_target + 0.5), n - 1)].path);
+        break;
+    case Qt::Key_Backspace:
+    case Qt::Key_Escape:
+        emit quitRequested();
+        break;
+    default:
+        QWidget::keyPressEvent(e);
     }
 }
-void CoverFlow::mousePressEvent(QMouseEvent* e) { m_press = e->pos(); m_pressPos = m_target; m_drag = false; }
+
+void CoverFlow::mousePressEvent(QMouseEvent* e) {
+    m_press = e->pos();
+    m_pressPos = m_target;
+    m_drag = false;
+}
+
 void CoverFlow::mouseMoveEvent(QMouseEvent* e) {
     int dx = e->pos().x() - m_press.x();
     if (abs(dx) > 12) m_drag = true;
     if (m_drag && !m_games.isEmpty()) {
-        m_pos = m_target = qBound((qreal)0, m_pressPos - dx / (coverSize() * 0.42), (qreal)m_games.size() - 1);
-        update(); }
+        m_pos = m_target = qBound((qreal)0, m_pressPos - dx / (coverSize() * 0.35), (qreal)m_games.size() - 1);
+        update();
+    }
 }
+
 void CoverFlow::mouseReleaseEvent(QMouseEvent* e) {
+    // Sentuh ikon panah kanan atas untuk keluar aplikasi
+    if (QRect(width() - 48, 0, 48, 48).contains(e->pos())) {
+        emit quitRequested();
+        return;
+    }
     if (m_games.isEmpty()) return;
-    if (m_drag) { m_target = qBound((qreal)0, floor(m_target + 0.5), (qreal)m_games.size() - 1); return; }
-    int cur = (int)floor(m_target + 0.5), cs = coverSize(), cx = width() / 2;
-    if (qAbs(e->pos().x() - cx) < cs / 2) emit launch(m_games[cur].path);         // ketuk tengah = main
-    else m_target = qBound((qreal)0, (qreal)(cur + (e->pos().x() > cx ? 1 : -1)), (qreal)m_games.size() - 1);
+    if (m_drag) {
+        m_target = qBound((qreal)0, floor(m_target + 0.5), (qreal)m_games.size() - 1);
+        return;
+    }
+    int cur = (int)floor(m_target + 0.5);
+    int cs = qMin((int)(height() * 0.64), (int)(width() * 0.50));
+    int cx = width() / 2;
+
+    if (qAbs(e->pos().x() - cx) < cs / 2)
+        emit launch(m_games[cur].path); // ketuk sampul tengah = jalankan game
+    else
+        m_target = qBound((qreal)0, (qreal)(cur + (e->pos().x() > cx ? 1 : -1)), (qreal)m_games.size() - 1);
 }
