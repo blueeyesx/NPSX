@@ -1,0 +1,24 @@
+# NPSX oleh NRetro — emulator PS1 untuk Nokia E6 (Symbian Anna)
+
+Core: PCSX-ReARMed (libretro, di-link statis). Frontend: Qt 4.7 (Nokia Qt SDK 1.2).
+
+## Isi
+- `patches/symbian-platform.patch.txt` — blok `platform=symbian` untuk `Makefile.libretro` (turunan target 3DS/ARM11).
+- `src/core.*` — host libretro (video RGB565, audio QAudioOutput, input, opsi core ringan).
+- `src/coverflow.*` — menu utama cover-flow (swipe/ketuk; kiri/kanan + Select; Backspace = keluar).
+- `src/emuwidget.*` — layar game: tombol fisik + overlay multitouch; Backspace = kembali ke menu; Tab = sembunyikan overlay.
+- `src/library.*` — pindai `.cue/.bin/.iso/.img/.chd/.pbp`; cover = `nama.jpg/png` di folder yang sama.
+
+## Cara build (di PC)
+1. Pakai tree `pcsx_rearmed-libretro-devbuild.zip` (folder `deps/` di zip *master* kosong).
+2. Tempel patch ke `Makefile.libretro`, lalu `make -f Makefile.libretro platform=symbian`
+   dengan toolchain GCCE/GNU ARM untuk Symbian. Salin hasil `.a` ke `core/` dan `libretro.h` ke `core/include/`.
+3. Buka `NPSX.pro` di Qt Creator (Nokia Qt SDK), target Symbian Device, build → `.sis`, tanda tangan sendiri.
+4. Taruh BIOS (`scph1001.bin` dst.) di `E:\PS1\bios`, game di `E:\PS1\`.
+
+## Belum diuji / risiko (jujur)
+- Saya tidak bisa mengompilasi untuk Symbian di sini (tanpa SDK/jaringan). Kode belum pernah dijalankan di perangkat.
+- GCCE bawaan SDK Symbian sangat lama; source PCSX-ReARMed butuh C99/GCC modern. Kemungkinan perlu toolchain ARM GCC lebih baru + linker Symbian, atau tambalan kompatibilitas.
+- Dynarec (`ari64`) butuh memori yang bisa dieksekusi; di Symbian harus lewat `RChunk::CreateLocalCode`. Saat ini `NO_MMAP` aktif dan belum ada alokasi code chunk → set `DYNAREC = 0` dulu untuk uji (interpreter, jauh lebih lambat).
+- ARM11 680 MHz tanpa NEON: banyak game 3D tidak akan penuh kecepatan; game 2D ringan paling realistis.
+- Pastikan opsi di `core.cpp` sesuai nama di `frontend/libretro_core_options.h`.
