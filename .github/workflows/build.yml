@@ -73,8 +73,39 @@ jobs:
             xvfb-run -a wine qtsdk.exe --script "$GITHUB_WORKSPACE/NPSX/.github/ci/qtsdk-install.qs" 2>&1 || echo "installer exit: $?"
           } 2>&1 | tee "$RUNNER_TEMP/qtsdk-install.log"
           if [ ! -d "$WINEPREFIX/drive_c/QtSDK/Symbian/SDKs/Symbian3Qt474" ]; then
-            echo "=== opsi yang dikenali installer ===" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
-            xvfb-run -a wine qtsdk.exe --help 2>&1 | tee -a "$RUNNER_TEMP/qtsdk-install.log" || true
+            echo "=== Installer gagal; fallback: ekstrak arsip 7z dari dalam installer ===" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
+            DEST="$WINEPREFIX/drive_c/QtSDK"
+            mkdir -p "$DEST" "$RUNNER_TEMP/carve"
+            python3 - "$DEST" "$RUNNER_TEMP/carve" <<'PY' 2>&1 | tee -a "$RUNNER_TEMP/qtsdk-install.log"
+          import sys, mmap, struct, zlib, subprocess, os
+          dest, work = sys.argv[1], sys.argv[2]
+          SIG = b'7z\xbc\xaf\x27\x1c'
+          f = open('qtsdk.exe', 'rb')
+          mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+          pos, found = 0, []
+          while True:
+              i = mm.find(SIG, pos)
+              if i < 0: break
+              pos = i + 1
+              hdr = mm[i+12:i+32]
+              if len(hdr) < 20: continue
+              if zlib.crc32(hdr) & 0xffffffff != struct.unpack('<I', mm[i+8:i+12])[0]: continue
+              off, size = struct.unpack('<QQ', hdr[:16])
+              total = 32 + off + size
+              if i + total > len(mm): continue
+              found.append((i, total))
+          print('arsip 7z valid ditemukan:', len(found))
+          for n, (i, total) in enumerate(found):
+              p = os.path.join(work, '%03d.7z' % n)
+              with open(p, 'wb') as o: o.write(mm[i:i+total])
+              r = subprocess.run(['7z', 'l', '-slt', p], capture_output=True, text=True)
+              paths = [l[7:] for l in r.stdout.splitlines() if l.startswith('Path = ')][1:6]
+              print('%03d offset=%d ukuran=%d contoh=%s' % (n, i, total, paths))
+              subprocess.run(['7z', 'x', '-y', '-o' + dest, p], capture_output=True)
+              os.remove(p)
+          PY
+            echo "=== isi $DEST ===" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
+            find "$DEST" -maxdepth 4 -type d | head -150 | tee -a "$RUNNER_TEMP/qtsdk-install.log"
           fi
           wineserver -w
           test -d "$WINEPREFIX/drive_c/QtSDK/Symbian/SDKs/Symbian3Qt474" || {
