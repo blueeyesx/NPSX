@@ -1,0 +1,74 @@
+
+name: Setup Symbian Qt SDK and GCCE 4.6.3
+
+on:
+  workflow_dispatch:
+
+jobs:
+  setup:
+    runs-on: windows-2022
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup directories
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force C:\Symbian
+          New-Item -ItemType Directory -Force C:\Downloads
+
+      - name: Download Qt SDK 1.2.1
+        shell: pwsh
+        run: |
+          $url = "https://github.com/blueeyesx/SDK-Symbian-3-Anna-And-Belle/releases/download/qtsdk-offline-v1.2.1-win-x86/QtSdk-offline-win-x86-v1.2.1.exe"
+          Invoke-WebRequest -Uri $url -OutFile C:\Downloads\QtSDK.exe
+
+      - name: Install Qt SDK
+        shell: pwsh
+        run: |
+          $installer = "C:\Downloads\QtSDK.exe"
+          $p = Start-Process $installer -Wait -PassThru
+          Write-Host "Qt SDK installer exit code: $($p.ExitCode)"
+          if ($p.ExitCode -ne 0) {
+            throw "Qt SDK installation failed"
+          }
+
+      - name: Download GCCE 4.6.3
+        shell: pwsh
+        run: |
+          $url = "https://github.com/blueeyesx/SDK-Symbian-3-Anna-And-Belle/releases/download/gcce4.6.3/arm-2012.03-42-arm-none-symbianelf-i686-mingw32.1.tar.bz2"
+          Invoke-WebRequest -Uri $url -OutFile C:\Downloads\GCCE.tar.bz2
+
+      - name: Extract GCCE
+        shell: pwsh
+        run: |
+          tar -xjf C:\Downloads\GCCE.tar.bz2 -C C:\Symbian
+
+      - name: Locate compiler
+        shell: pwsh
+        run: |
+          $compiler = Get-ChildItem C:\Symbian -Recurse -Filter arm-none-symbianelf-g++.exe |
+            Select-Object -First 1
+
+          if (!$compiler) {
+            throw "GCCE compiler not found"
+          }
+
+          $bin = $compiler.Directory.FullName
+          Add-Content $env:GITHUB_PATH $bin
+          Write-Host "Compiler: $($compiler.FullName)"
+
+      - name: Verify GCCE
+        shell: pwsh
+        run: |
+          arm-none-symbianelf-g++ --version
+          arm-none-symbianelf-gcc -dumpmachine
+
+      - name: Verify SDK folders
+        shell: pwsh
+        run: |
+          Get-ChildItem C:\ -Directory |
+            Where-Object { $_.Name -match "QtSDK|Symbian" } |
+            Format-Table FullName
