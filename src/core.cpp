@@ -50,7 +50,7 @@ bool Core::envCb(unsigned cmd, void* data) {
 }
 
 void Core::videoCb(const void* d, unsigned w, unsigned h, size_t pitch) {
-    if (!d) return;                   // frame di-skip
+    if (!d) return;
     Core& c = get();
     if (c.m_frame.width() != (int)w || c.m_frame.height() != (int)h)
         c.m_frame = QImage(w, h, QImage::Format_RGB16);
@@ -71,9 +71,10 @@ int16_t Core::inputCb(unsigned port, unsigned dev, unsigned, unsigned id) {
 bool Core::load(const QString& iso, const QString& sys, const QString& save) {
     Core& c = *this;
     c.m_sys = sys.toLocal8Bit(); c.m_save = save.toLocal8Bit();
-    // Opsi utk ARM11 680MHz: frameskip otomatis, tanpa efek berat
+    // Nokia E6 Symbian Anna (ARM11): mulai dengan interpreter untuk kompatibilitas.
+    // Dynarec memerlukan executable memory melalui RChunk; belum diimplementasikan.
     c.m_vars["pcsx_rearmed_frameskip_type"] = "auto";
-    c.m_vars["pcsx_rearmed_drc"] = "enabled";
+    c.m_vars["pcsx_rearmed_drc"] = "disabled";
     c.m_vars["pcsx_rearmed_spu_reverb"] = "disabled";
     c.m_vars["pcsx_rearmed_spu_interpolation"] = "off";
     c.m_vars["pcsx_rearmed_dithering"] = "disabled";
