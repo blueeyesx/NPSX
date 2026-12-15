@@ -128,8 +128,8 @@ jobs:
               done
             done
             echo "=== Jalur SDK Symbian, epoc32, qmake, makesis ===" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
-            find "$DEST/Symbian" -type d \\( -iname '*Symbian3Qt474*' -o -name epoc32 \\) -print 2>/dev/null | sed -n '1,120p' | tee -a "$RUNNER_TEMP/qtsdk-install.log"
-            find "$DEST/Symbian" -type f \\( -iname qmake.exe -o -iname makesis.exe \\) -print 2>/dev/null | sed -n '1,80p' | tee -a "$RUNNER_TEMP/qtsdk-install.log"
+            find "$DEST/Symbian" -type d \( -iname '*Symbian3Qt474*' -o -name epoc32 \) -print 2>/dev/null | sed -n '1,120p' | tee -a "$RUNNER_TEMP/qtsdk-install.log"
+            find "$DEST/Symbian" -type f \( -iname qmake.exe -o -iname makesis.exe \) -print 2>/dev/null | sed -n '1,80p' | tee -a "$RUNNER_TEMP/qtsdk-install.log"
             echo "=== isi $DEST ===" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
             find "$DEST" -maxdepth 4 -type d -print | sed -n '1,150p' | tee -a "$RUNNER_TEMP/qtsdk-install.log"
           fi
