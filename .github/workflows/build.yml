@@ -1,4 +1,4 @@
-name: NPSX build (Symbian Anna)
+name: NPSX build (Nokia E6 - Symbian Anna)
 
 on:
   push:
@@ -7,18 +7,27 @@ on:
 
 env:
   QTSDK_URL: https://github.com/blueeyesx/SDK-Symbian-3-Anna-And-Belle/releases/download/qtsdk-offline-v1.2.1-win-x86/QtSdk-offline-win-x86-v1.2.1.exe
-  GCCE_URL:  https://github.com/blueeyesx/SDK-Symbian-3-Anna-And-Belle/releases/download/gcce4.6.3/arm-2012.03-42-arm-none-symbianelf-i686-mingw32.1.tar.bz2
-  QTSDK_DIR: C:\QtSDK
-  GCCE_DIR:  C:\gcce
+  GCCE_URL: https://github.com/blueeyesx/SDK-Symbian-3-Anna-And-Belle/releases/download/gcce4.6.3/arm-2012.03-42-arm-none-symbianelf-i686-mingw32.1.tar.bz2
 
 jobs:
   build:
-    runs-on: windows-2019        # 32-bit toolchain/installer; runner lama lebih aman
+    runs-on: windows-2019
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout NPSX frontend
+        uses: actions/checkout@v4
+        with:
+          path: NPSX
 
-      # ---------- cache SDK (instalasi SDK lambat) ----------
+      - name: Checkout upstream PCSX-ReARMed core
+        uses: actions/checkout@v4
+        with:
+          repository: notaz/pcsx_rearmed
+          ref: master
+          path: pcsx_rearmed
+          submodules: recursive
+          fetch-depth: 0
+
       - name: Cache Qt SDK
         id: cache-qtsdk
         uses: actions/cache@v4
@@ -33,87 +42,121 @@ jobs:
           path: C:\gcce
           key: gcce-4.6.3-arm-2012.03-42
 
-      # ---------- unduh & pasang ----------
       - name: Install Qt SDK 1.2.1
         if: steps.cache-qtsdk.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           Invoke-WebRequest $env:QTSDK_URL -OutFile qtsdk.exe
-          # Installer lama: jalankan dengan skrip otomatis
-          $p = Start-Process .\qtsdk.exe -ArgumentList '--script', "$PWD\.github\ci\qtsdk-install.qs" -Wait -PassThru
-          Write-Host "exit code: $($p.ExitCode)"
-          if (-not (Test-Path C:\QtSDK\Symbian)) { throw "Qt SDK tidak terpasang (lihat catatan di qtsdk-install.qs)" }
+          $p = Start-Process .\qtsdk.exe -ArgumentList '--script', "$PWD\NPSX\.github\ci\qtsdk-install.qs" -Wait -PassThru
+          Write-Host "Qt SDK installer exit code: $($p.ExitCode)"
+          if (-not (Test-Path 'C:\QtSDK\Symbian\SDKs\Symbian3Qt474')) {
+            throw 'Qt SDK Symbian3Qt474 tidak ditemukan setelah instalasi.'
+          }
 
       - name: Install GCCE 4.6.3
         if: steps.cache-gcce.outputs.cache-hit != 'true'
-        shell: bash
+        shell: pwsh
         run: |
-          curl -L -o gcce.tar.bz2 "$GCCE_URL"
-          mkdir -p /c/gcce
-          tar -xjf gcce.tar.bz2 -C /c/gcce
-          ls /c/gcce
+          Invoke-WebRequest $env:GCCE_URL -OutFile gcce.tar.bz2
+          New-Item -ItemType Directory -Force C:\gcce | Out-Null
+          tar -xjf gcce.tar.bz2 -C C:\gcce
+          if (-not (Get-ChildItem C:\gcce -Recurse -Filter arm-none-symbianelf-gcc.exe | Select-Object -First 1)) {
+            throw 'Compiler arm-none-symbianelf-gcc.exe tidak ditemukan di arsip GCCE.'
+          }
 
-      - name: Pasang MSYS2 (make, python)
+      - name: Install MSYS2 build utilities
         uses: msys2/setup-msys2@v2
         with:
           msystem: MSYS
-          install: make python
+          update: true
+          install: make python git
 
-      # ---------- environment toolchain ----------
-      - name: Set PATH
+      - name: Configure toolchain paths
         shell: pwsh
         run: |
-          # sesuaikan bila struktur folder hasil ekstrak GCCE berbeda
-          $gcce = (Get-ChildItem C:\gcce -Directory | Select-Object -First 1).FullName
-          if (-not (Test-Path "$gcce\bin")) { $gcce = "C:\gcce" }
-          echo "$gcce\bin" >> $env:GITHUB_PATH
-          echo "GCCE_BIN=$gcce\bin" >> $env:GITHUB_ENV
-          $qt = Get-ChildItem C:\QtSDK\Desktop\Qt -Directory | Select-Object -First 1
-          echo "C:\QtSDK\Symbian\SDKs\Symbian3Qt474\epoc32\tools" >> $env:GITHUB_PATH
-          echo "C:\QtSDK\Symbian\SDKs\Symbian3Qt474\bin" >> $env:GITHUB_PATH
-          echo "C:\QtSDK\Symbian\tools\perl\bin" >> $env:GITHUB_PATH
-          echo "C:\QtSDK\Symbian\tools\sbs\bin" >> $env:GITHUB_PATH
-          echo "EPOCROOT=\QtSDK\Symbian\SDKs\Symbian3Qt474\" >> $env:GITHUB_ENV
+          $gcc = Get-ChildItem C:\gcce -Recurse -Filter arm-none-symbianelf-gcc.exe | Select-Object -First 1
+          if (-not $gcc) { throw 'GCCE compiler tidak ditemukan.' }
+          $gcceBin = $gcc.Directory.FullName
+          $qtRoot = 'C:\QtSDK\Symbian\SDKs\Symbian3Qt474'
+          if (-not (Test-Path "$qtRoot\epoc32\tools")) { throw "Qt Symbian tools tidak ditemukan: $qtRoot" }
 
-      # ---------- core PCSX-ReARMed ----------
-      # Letakkan tree pcsx_rearmed-libretro-devbuild di folder ./pcsx_rearmed di repo
-      - name: Tambal Makefile.libretro (platform=symbian)
+          "$gcceBin" >> $env:GITHUB_PATH
+          "$qtRoot\epoc32\tools" >> $env:GITHUB_PATH
+          "$qtRoot\bin" >> $env:GITHUB_PATH
+          'C:\QtSDK\Symbian\tools\perl\bin' >> $env:GITHUB_PATH
+          'C:\QtSDK\Symbian\tools\sbs\bin' >> $env:GITHUB_PATH
+
+          "GCCE_BIN=$gcceBin" >> $env:GITHUB_ENV
+          "EPOCROOT=$qtRoot\" >> $env:GITHUB_ENV
+
+      - name: Verify source trees and submodules
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'NPSX\NPSX.pro')) { throw 'NPSX.pro tidak ditemukan.' }
+          if (-not (Test-Path 'pcsx_rearmed\Makefile.libretro')) { throw 'Makefile.libretro upstream tidak ditemukan.' }
+          if (-not (Test-Path 'pcsx_rearmed\deps\libretro-common\include\libretro.h')) {
+            throw 'Submodule libretro-common belum tersedia.'
+          }
+
+      - name: Add Nokia E6 Symbian target to upstream Makefile
         shell: msys2 {0}
         run: |
+          cd NPSX
           python - <<'PY'
-          import re
-          mk = open('pcsx_rearmed/Makefile.libretro').read()
-          if 'platform), symbian' not in mk:
-              blk = [l for l in open('patches/symbian-platform.patch.txt').read().splitlines()
-                     if not l.startswith('#')]
-              block = "\n".join(blk) + "\n\n"
-              mk = mk.replace("# Xbox 360", block + "# Xbox 360", 1)
-              open('pcsx_rearmed/Makefile.libretro', 'w').write(mk)
+          from pathlib import Path
+
+          makefile = Path('../pcsx_rearmed/Makefile.libretro')
+          text = makefile.read_text(encoding='utf-8')
+          patch = Path('patches/symbian-platform.patch.txt').read_text(encoding='utf-8')
+          block = '\n'.join(line for line in patch.splitlines() if not line.lstrip().startswith('#')).strip() + '\n\n'
+
+          if 'else ifeq ($(platform), symbian)' not in text:
+              marker = '# Xbox 360'
+              if marker not in text:
+                  raise SystemExit('Titik sisip platform Symbian tidak ditemukan pada Makefile.libretro upstream.')
+              text = text.replace(marker, block + marker, 1)
+              makefile.write_text(text, encoding='utf-8')
           PY
 
-      - name: Build core (static lib)
+      - name: Build PCSX-ReARMed static core for ARM11
         shell: msys2 {0}
         run: |
           export PATH="$(cygpath -u "$GCCE_BIN"):$PATH"
           cd pcsx_rearmed
-          make -f Makefile.libretro platform=symbian -j4
-          mkdir -p ../core/include
-          cp pcsx_rearmed_libretro_symbian.a ../core/libpcsx_rearmed_libretro_symbian.a
-          cp deps/libretro-common/include/libretro.h ../core/include/
 
-      # ---------- aplikasi Qt ----------
-      - name: Build NPSX (.sis)
+          make -f Makefile.libretro platform=symbian -j2 \
+            CC=arm-none-symbianelf-gcc \
+            CXX=arm-none-symbianelf-g++ \
+            AR=arm-none-symbianelf-ar \
+            LD=arm-none-symbianelf-ld \
+            OBJCOPY=arm-none-symbianelf-objcopy \
+            DYNAREC=0 PARTIAL_LINKING=1 GNU_LINKER=1 \
+            HAVE_PHYSICAL_CDROM=0 USE_LIBRETRO_VFS=0 \
+            USE_ASYNC_CDROM=0 USE_ASYNC_GPU=0 USE_ASYNC_SPU=0 \
+            NDRC_THREAD=0 LIBPTHREAD= LIBDL= LIBM= \
+            HAVE_CHD=0 USE_MINIZ=1 NO_MMAP=1 NO_POSIX_MEMALIGN=1
+
+          test -s pcsx_rearmed_libretro_symbian.a
+          mkdir -p ../NPSX/core/include
+          cp pcsx_rearmed_libretro_symbian.a ../NPSX/core/libpcsx_rearmed_libretro_symbian.a
+          cp deps/libretro-common/include/libretro.h ../NPSX/core/include/libretro.h
+
+      - name: Build NPSX SIS
         shell: cmd
+        working-directory: NPSX
         run: |
-          qmake NPSX.pro -spec symbian-sbsv2 -config release -r
+          qmake NPSX.pro -spec symbian-sbsv2 -config release
+          if errorlevel 1 exit /b 1
           make release-gcce
+          if errorlevel 1 exit /b 1
           make sis QT_SIS_CERTIFICATE= QT_SIS_KEY=
+          if errorlevel 1 exit /b 1
 
-      - name: Upload .sis
+      - name: Upload NPSX SIS artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NPSX-sis
+          name: NPSX-Nokia-E6-Symbian-Anna-SIS
           path: |
-            *.sis
-            *.sisx
-          if-no-files-found: warn
+            NPSX/*.sis
+            NPSX/*.sisx
+          if-no-files-found: error
