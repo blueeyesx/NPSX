@@ -42,16 +42,54 @@ jobs:
           path: C:\gcce
           key: gcce-4.6.3-arm-2012.03-42
 
-      - name: Install Qt SDK 1.2.1
+      - name: Install Qt SDK 1.2.1 (diagnostik + fallback)
         if: steps.cache-qtsdk.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force diag | Out-Null
           Invoke-WebRequest $env:QTSDK_URL -OutFile qtsdk.exe
-          $p = Start-Process .\qtsdk.exe -ArgumentList '--script', "$PWD\NPSX\.github\ci\qtsdk-install.qs" -Wait -PassThru
-          Write-Host "Qt SDK installer exit code: $($p.ExitCode)"
-          if (-not (Test-Path 'C:\QtSDK\Symbian\SDKs\Symbian3Qt474')) {
-            throw 'Qt SDK Symbian3Qt474 tidak ditemukan setelah instalasi.'
+          "ukuran: $((Get-Item qtsdk.exe).Length) byte" | Tee-Object diag\info.txt
+          $target = 'C:\QtSDK\Symbian\SDKs\Symbian3Qt474'
+
+          function Run-Installer($label, $argList) {
+            Write-Host "=== Metode: $label ==="
+            $p = Start-Process .\qtsdk.exe -ArgumentList $argList -PassThru `
+                 -RedirectStandardOutput "diag\$label.out.txt" -RedirectStandardError "diag\$label.err.txt"
+            if (-not $p.WaitForExit(900000)) { $p.Kill(); Write-Host 'timeout' }
+            "exit code: $($p.ExitCode)" | Tee-Object "diag\$label.exit.txt"
+            Get-Content "diag\$label.out.txt","diag\$label.err.txt" -ErrorAction SilentlyContinue | Select-Object -First 40
           }
+
+          # Metode A: skrip otomatis installer
+          Run-Installer 'A-script' @('--script', "$PWD\NPSX\.github\ci\qtsdk-install.qs", '-v')
+          # Metode B: switch senyap gaya NSIS/Inno
+          if (-not (Test-Path $target)) { Run-Installer 'B-silent' @('/S', '/D=C:\QtSDK') }
+
+          # Metode C: ekstrak payload dengan 7-Zip lalu buka arsip komponen
+          if (-not (Test-Path $target)) {
+            Write-Host '=== Metode: C-7zip ==='
+            & 7z l qtsdk.exe 2>&1 | Select-Object -First 80 | Tee-Object diag\7z-list.txt
+            New-Item -ItemType Directory -Force C:\qtsdk_x | Out-Null
+            & 7z x qtsdk.exe -oC:\qtsdk_x -y 2>&1 | Select-Object -Last 15
+            Get-ChildItem C:\qtsdk_x -Recurse -File | Select-Object -First 200 FullName,Length | Out-File diag\7z-files.txt
+            New-Item -ItemType Directory -Force C:\QtSDK | Out-Null
+            Get-ChildItem C:\qtsdk_x -Recurse -Filter *.7z | ForEach-Object {
+              Write-Host "ekstrak $($_.Name)"; & 7z x $_.FullName -oC:\QtSDK -y | Out-Null }
+          }
+
+          Get-ChildItem C:\QtSDK -ErrorAction SilentlyContinue | Out-File diag\qtsdk-root.txt
+          if (-not (Test-Path $target)) {
+            throw 'Symbian3Qt474 tidak ditemukan. Unduh artifact "qtsdk-diag" dan kirim isinya.'
+          }
+
+      - name: Upload log diagnostik Qt SDK
+        if: always() && steps.cache-qtsdk.outputs.cache-hit != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: qtsdk-diag
+          path: diag
+          if-no-files-found: ignore
 
       - name: Install GCCE 4.6.3
         if: steps.cache-gcce.outputs.cache-hit != 'true'
