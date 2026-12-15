@@ -22,3 +22,8 @@ Core: PCSX-ReARMed (libretro, di-link statis). Frontend: Qt 4.7 (Nokia Qt SDK 1.
 - Dynarec (`ari64`) butuh memori yang bisa dieksekusi; di Symbian harus lewat `RChunk::CreateLocalCode`. Saat ini `NO_MMAP` aktif dan belum ada alokasi code chunk → set `DYNAREC = 0` dulu untuk uji (interpreter, jauh lebih lambat).
 - ARM11 680 MHz tanpa NEON: banyak game 3D tidak akan penuh kecepatan; game 2D ringan paling realistis.
 - Pastikan opsi di `core.cpp` sesuai nama di `frontend/libretro_core_options.h`.
+
+## Build otomatis (GitHub Actions)
+`.github/workflows/build.yml` memasang Qt SDK 1.2.1 dan GCCE 4.6.3 (cache), menambal dan membangun core,
+lalu membangun NPSX menjadi `.sis` (artifact). Taruh tree `pcsx_rearmed-libretro-devbuild` di folder `pcsx_rearmed/` pada repo.
+Belum pernah dijalankan: instalasi senyap Qt SDK (`.github/ci/qtsdk-install.qs`) dan path SDK di langkah "Set PATH" paling mungkin perlu disesuaikan.
