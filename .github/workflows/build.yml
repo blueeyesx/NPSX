@@ -105,12 +105,12 @@ jobs:
               os.remove(p)
           PY
             echo "=== isi $DEST ===" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
-            find "$DEST" -maxdepth 4 -type d | head -150 | tee -a "$RUNNER_TEMP/qtsdk-install.log"
+            find "$DEST" -maxdepth 4 -type d -print | sed -n '1,150p' | tee -a "$RUNNER_TEMP/qtsdk-install.log"
           fi
           wineserver -w
           test -d "$WINEPREFIX/drive_c/QtSDK/Symbian/SDKs/Symbian3Qt474" || {
             echo "Qt SDK Symbian3Qt474 was not installed."
-            find "$WINEPREFIX/drive_c/QtSDK" -maxdepth 5 -type d 2>/dev/null | head -200 || true
+            find "$WINEPREFIX/drive_c/QtSDK" -maxdepth 5 -type d -print 2>/dev/null | sed -n '1,200p' || true
             exit 1
           }
 
@@ -160,7 +160,7 @@ jobs:
           test -f pcsx_rearmed/deps/libretro-common/include/libretro.h
           test -d "$WINEPREFIX/drive_c/QtSDK/Symbian/SDKs/Symbian3Qt474"
           find "$WINEPREFIX/drive_c/QtSDK" -iname qmake.exe -print
-          find "$WINEPREFIX/drive_c/QtSDK" -iname makesis.exe -print | head -20
+          find "$WINEPREFIX/drive_c/QtSDK" -iname makesis.exe -print | sed -n '1,20p'
 
       - name: Add Nokia E6 Symbian target to upstream Makefile
         shell: bash
