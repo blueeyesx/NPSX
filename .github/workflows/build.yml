@@ -169,7 +169,7 @@ jobs:
         run: |
           set -euo pipefail
           SDK="$WINEPREFIX/drive_c/QtSDK/Symbian/SDKs/Symbian3Qt474"
-          QMAKE="$(find "$WINEPREFIX/drive_c/QtSDK" -iname qmake.exe -print -quit)"
+          QMAKE="$(find "$SDK" -iname qmake.exe -print -quit)"
           MAKE="$(find "$WINEPREFIX/drive_c/QtSDK" -iname mingw32-make.exe -print -quit)"
           if [ -z "$QMAKE" ]; then echo "qmake.exe not found in installed Qt SDK"; exit 1; fi
           if [ -z "$MAKE" ]; then
