@@ -32,17 +32,10 @@ jobs:
           wineboot --init
           wineserver -w
 
-      - name: Checkout NPSX frontend
+      - name: Checkout NPSX frontend and pinned PCSX-ReARMed core
         uses: actions/checkout@v4
         with:
           path: NPSX
-
-      - name: Checkout upstream PCSX-ReARMed core
-        uses: actions/checkout@v4
-        with:
-          repository: notaz/pcsx_rearmed
-          ref: master
-          path: pcsx_rearmed
           submodules: recursive
           fetch-depth: 0
 
@@ -192,8 +185,8 @@ jobs:
         run: |
           set -euo pipefail
           test -f NPSX/NPSX.pro
-          test -f pcsx_rearmed/Makefile.libretro
-          test -f pcsx_rearmed/deps/libretro-common/include/libretro.h
+          test -f NPSX/vendor/pcsx_rearmed/Makefile.libretro
+          test -f NPSX/vendor/pcsx_rearmed/deps/libretro-common/include/libretro.h
           test -d "$WINEPREFIX/drive_c/QtSDK/Symbian/SDKs/Symbian3Qt474"
           find "$WINEPREFIX/drive_c/QtSDK/Symbian" -iname qmake.exe -print
           find "$WINEPREFIX/drive_c/QtSDK/Symbian" -iname makesis.exe -print | sed -n '1,20p'
@@ -205,7 +198,7 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
 
-          makefile = Path("pcsx_rearmed/Makefile.libretro")
+          makefile = Path("NPSX/vendor/pcsx_rearmed/Makefile.libretro")
           source = makefile.read_text(encoding="utf-8")
           patch = Path("NPSX/patches/symbian-platform.patch.txt").read_text(encoding="utf-8")
           block = "\n".join(line for line in patch.splitlines()
@@ -222,7 +215,7 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="$RUNNER_TEMP/gcce-bin:$PATH"
-          cd pcsx_rearmed
+          cd NPSX/vendor/pcsx_rearmed
           make -f Makefile.libretro platform=symbian -j2 \
             CC=arm-none-symbianelf-gcc \
             CXX=arm-none-symbianelf-g++ \
@@ -235,9 +228,9 @@ jobs:
             NDRC_THREAD=0 LIBPTHREAD= LIBDL= LIBM= \
             HAVE_CHD=0 USE_MINIZ=1 NO_MMAP=1 NO_POSIX_MEMALIGN=1
           test -s pcsx_rearmed_libretro_symbian.a
-          mkdir -p ../NPSX/core/include
-          cp pcsx_rearmed_libretro_symbian.a ../NPSX/core/libpcsx_rearmed_libretro_symbian.a
-          cp deps/libretro-common/include/libretro.h ../NPSX/core/include/libretro.h
+          mkdir -p ../../core/include
+          cp pcsx_rearmed_libretro_symbian.a ../../core/libpcsx_rearmed_libretro_symbian.a
+          cp deps/libretro-common/include/libretro.h ../../core/include/libretro.h
 
       - name: Build NPSX SIS with Qt Symbian toolchain under Wine32
         shell: bash
