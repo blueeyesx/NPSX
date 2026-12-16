@@ -75,20 +75,36 @@ void Core::videoCb(const void* d, unsigned w, unsigned h, size_t pitch) {
             for (unsigned x = 0; x < w; x++) dst[x] = src[x] | 0xFF000000u;
         }
     } else {
-        for (unsigned y = 0; y < h; y++) {                // aritmetika murni: tanpa tabel 256KB yang membanjiri cache ARM11
+        for (unsigned y = 0; y < h; y++) {
             quint32* dst = (quint32*)c.m_frame.scanLine(y);
             const quint16* src = (const quint16*)((const char*)d + y * pitch);
             unsigned x = 0;
-            for (; x + 1 < w; x += 2) {
-                quint32 a = src[x], b = src[x + 1];
-                quint32 xa = ((a & 0xF800) << 8) | ((a & 0x07E0) << 5) | ((a & 0x001F) << 3);
-                quint32 xb = ((b & 0xF800) << 8) | ((b & 0x07E0) << 5) | ((b & 0x001F) << 3);
-                dst[x]     = 0xFF000000u | xa | ((xa >> 5) & 0x070007u) | ((xa >> 6) & 0x000300u);
-                dst[x + 1] = 0xFF000000u | xb | ((xb >> 5) & 0x070007u) | ((xb >> 6) & 0x000300u);
+            // Baca 2 piksel sekaligus (32-bit word load) bila alamat sejajar 4-byte agar bus ARM11 lebih ringan
+            if ((((quintptr)src) & 3) == 0) {
+                const quint32* src32 = (const quint32*)src;
+                unsigned pairs = w >> 1;
+                for (unsigned i = 0; i < pairs; i++) {
+                    quint32 pair = src32[i];
+                    quint32 a = pair & 0xFFFFu;
+                    quint32 b = pair >> 16;
+                    quint32 xa = ((a & 0xF800u) << 8) | ((a & 0x07E0u) << 5) | ((a & 0x001Fu) << 3);
+                    quint32 xb = ((b & 0xF800u) << 8) | ((b & 0x07E0u) << 5) | ((b & 0x001Fu) << 3);
+                    dst[x]     = 0xFF000000u | xa | ((xa >> 5) & 0x070007u) | ((xa >> 6) & 0x000300u);
+                    dst[x + 1] = 0xFF000000u | xb | ((xb >> 5) & 0x070007u) | ((xb >> 6) & 0x000300u);
+                    x += 2;
+                }
+            } else {
+                for (; x + 1 < w; x += 2) {
+                    quint32 a = src[x], b = src[x + 1];
+                    quint32 xa = ((a & 0xF800u) << 8) | ((a & 0x07E0u) << 5) | ((a & 0x001Fu) << 3);
+                    quint32 xb = ((b & 0xF800u) << 8) | ((b & 0x07E0u) << 5) | ((b & 0x001Fu) << 3);
+                    dst[x]     = 0xFF000000u | xa | ((xa >> 5) & 0x070007u) | ((xa >> 6) & 0x000300u);
+                    dst[x + 1] = 0xFF000000u | xb | ((xb >> 5) & 0x070007u) | ((xb >> 6) & 0x000300u);
+                }
             }
             if (x < w) {
                 quint32 a = src[x];
-                quint32 xa = ((a & 0xF800) << 8) | ((a & 0x07E0) << 5) | ((a & 0x001F) << 3);
+                quint32 xa = ((a & 0xF800u) << 8) | ((a & 0x07E0u) << 5) | ((a & 0x001Fu) << 3);
                 dst[x] = 0xFF000000u | xa | ((xa >> 5) & 0x070007u) | ((xa >> 6) & 0x000300u);
             }
         }
@@ -99,19 +115,21 @@ void Core::videoCb(const void* d, unsigned w, unsigned h, size_t pitch) {
 void Core::audioCb(int16_t, int16_t) {}
 size_t Core::audioBatchCb(const int16_t* d, size_t frames) {
     Core& c = get();
-    if (g_aio && g_ao->bytesFree() >= (int)(frames * 4)) {
+    int bytes = (int)(frames * 4);
+    if (g_aio && g_ao->bytesFree() >= bytes) {
         if (c.m_vol >= 100) {
-            g_aio->write((const char*)d, frames * 4);
+            g_aio->write((const char*)d, bytes);
         } else {
-            c.m_abuf.resize((int)(frames * 4));
+            if (c.m_abuf.size() < bytes) c.m_abuf.resize(bytes);
             if (c.m_vol <= 0) {
-                c.m_abuf.fill(0);                         // senyap, tetap tulis agar buffer mengalir
+                memset(c.m_abuf.data(), 0, bytes);
             } else {
                 int v = c.m_vol * 256 / 100;
                 int16_t* o = (int16_t*)c.m_abuf.data();
-                for (size_t i = 0; i < frames * 2; i++) o[i] = (int16_t)((d[i] * v) >> 8);
+                size_t samples = frames * 2;
+                for (size_t i = 0; i < samples; i++) o[i] = (int16_t)((d[i] * v) >> 8);
             }
-            g_aio->write(c.m_abuf.constData(), frames * 4);
+            g_aio->write(c.m_abuf.constData(), bytes);
         }
     }
     return frames;
@@ -126,16 +144,19 @@ bool Core::load(const QString& iso, const QString& sys, const QString& save) {
     Core& c = *this;
     c.m_sys = sys.toLocal8Bit(); c.m_save = save.toLocal8Bit();
     c.m_stateName = QFileInfo(iso).completeBaseName(); c.m_absCb = 0; c.m_frames = 0;
-    // Nokia E6 Symbian Anna (ARM11): mulai dengan interpreter untuk kompatibilitas.
-    // Dynarec memerlukan executable memory melalui RChunk; belum diimplementasikan.
+    // Nokia E6 Symbian Anna (ARM11 interpreter): optimasi beban CPU & GPU Unai
     c.m_vars["pcsx_rearmed_drc"] = "disabled";
+    defVar(c.m_vars, "pcsx_rearmed_psxclock", "50");
     defVar(c.m_vars, "pcsx_rearmed_frameskip_type", "auto");
+    defVar(c.m_vars, "pcsx_rearmed_frameskip_threshold", "33");
     c.m_vars["pcsx_rearmed_spu_reverb"] = "disabled";
     c.m_vars["pcsx_rearmed_spu_interpolation"] = "off";
     c.m_vars["pcsx_rearmed_dithering"] = "disabled";
-    // Pencahayaan harus ON: bila OFF tekstur ber-shading (mis. rumput Harvest Moon) tampil abu-abu.
+    // Pencahayaan ON + fast_lighting agar warna rumput tetap hijau tetapi ringan di ARM11
     defVar(c.m_vars, "pcsx_rearmed_gpu_unai_lighting", "enabled");
+    defVar(c.m_vars, "pcsx_rearmed_gpu_unai_fast_lighting", "enabled");
     defVar(c.m_vars, "pcsx_rearmed_gpu_unai_blending", "disabled");
+    defVar(c.m_vars, "pcsx_rearmed_gpu_unai_ilace_force", "disabled");
     defVar(c.m_vars, "pcsx_rearmed_show_bios_bootlogo", "enabled");
     retro_set_environment(envCb);
     retro_set_video_refresh(videoCb);
@@ -151,7 +172,7 @@ bool Core::load(const QString& iso, const QString& sys, const QString& save) {
     m_fps = av.timing.fps > 1 ? av.timing.fps : 60.0;
     QAudioFormat f; f.setFrequency((int)av.timing.sample_rate); f.setChannels(2); f.setSampleSize(16);
     f.setCodec("audio/pcm"); f.setByteOrder(QAudioFormat::LittleEndian); f.setSampleType(QAudioFormat::SignedInt);
-    g_ao = new QAudioOutput(f); g_ao->setBufferSize(16384); g_aio = g_ao->start();
+    g_ao = new QAudioOutput(f); g_ao->setBufferSize(24576); g_aio = g_ao->start();
     m_running = true; return true;
 }
 void Core::unload() { if (!m_running) return; m_absCb = 0; retro_unload_game(); retro_deinit(); m_running = false;
@@ -162,7 +183,7 @@ void Core::runFrame() {
         int bs = g_ao->bufferSize();
         int used = bs - g_ao->bytesFree();
         unsigned occ = bs > 0 ? (unsigned)((used * 100) / bs) : 0;
-        m_absCb(true, occ, occ < 25);
+        m_absCb(true, occ, occ < 30);
     }
     retro_run();
 }

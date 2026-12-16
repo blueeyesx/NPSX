@@ -89,7 +89,7 @@ static QFont pxFont(int px, bool bold) {
 }
 
 EmuWidget::EmuWidget(QWidget* p) : QWidget(p), m_next(0), m_showPad(true), m_menuOpen(false),
-    m_touchSeen(false), m_sel(0), m_page(0), m_waitAct(-1), m_light(true), m_blend(false), m_fastGpu(false), m_showFps(false),
+    m_touchSeen(false), m_sel(0), m_page(0), m_waitAct(-1), m_light(true), m_blend(false), m_fastGpu(true), m_showFps(false),
     m_bootlogo(true), m_skip(0), m_slot(1), m_view(0), m_vol(100), m_padSize(1), m_padOpIdx(1),
     m_editing(false), m_dragGrp(-1), m_lastFc(0), m_navKey(0) {
     m_fpsRun = m_fpsDraw = 0; m_fpsT = 0;
@@ -107,7 +107,7 @@ void EmuWidget::loadSettings() {
     m_light    = s.value("light", true).toBool();      // pencahayaan: wajib ON agar warna rumput benar
     m_blend    = s.value("blend", false).toBool();
     m_showFps  = s.value("showfps", false).toBool();
-    m_fastGpu  = s.value("fastgpu", false).toBool();     // renderer GPU Unai lama: lebih cepat, kurang akurat
+    m_fastGpu  = s.value("fastgpu", true).toBool();      // renderer GPU Unai cepat aktif secara default
     m_bootlogo = s.value("bootlogo", true).toBool();
     m_skip     = s.value("skip", 0).toInt();
     m_showPad  = s.value("pad", true).toBool();
@@ -119,7 +119,6 @@ void EmuWidget::loadSettings() {
     for (int g = 0; g < G_COUNT; ++g)
         m_off[g] = QPoint(s.value("off/" + QString::number(g) + "x", 0).toInt(),
                           s.value("off/" + QString::number(g) + "y", 0).toInt());
-    // Migrasi: dulu L1+L2, R1+R2, Select+Start satu kelompok -> salin posisinya ke pasangan barunya
     if (!s.contains("off/" + QString::number(G_L2) + "x"))    m_off[G_L2]    = m_off[G_L1];
     if (!s.contains("off/" + QString::number(G_R2) + "x"))    m_off[G_R2]    = m_off[G_R1];
     if (!s.contains("off/" + QString::number(G_START) + "x")) m_off[G_START] = m_off[G_SELECT];
@@ -244,18 +243,21 @@ void EmuWidget::releaseAll() {
     for (unsigned id = 0; id < 16; ++id) Core::get().setButton(id, false);
 }
 
-void EmuWidget::frame() {              // pacing: jalankan frame saat waktunya, tidur sampai frame berikutnya
+void EmuWidget::frame() {              // pacing dengan catch-up agar kompensasi tick timer 15.6ms Symbian
     qint64 now = (qint64)m_clock.elapsed() * 1000;
-    if (now >= m_next) {
+    qint64 step = (qint64)(1000000.0 / Core::get().fps());
+    int caught = 0;
+    while (now >= m_next && caught < 2) {
         Core::get().runFrame();
         ++m_fpsRun;
-        m_next += (qint64)(1000000.0 / Core::get().fps());   // presisi mikrodetik (bukan 16ms terpotong)
-        if (now - m_next > 100000) m_next = now;             // jangan mengejar ketertinggalan
-        quint32 fc = Core::get().frameCount();               // gambar ulang hanya jika ada frame baru
-        if (fc != m_lastFc) { m_lastFc = fc; ++m_fpsDraw; update(); }
+        ++caught;
+        m_next += step;
+        if (now - m_next > 100000) m_next = now;             // jangan mengejar ketertinggalan ekstrem
         now = (qint64)m_clock.elapsed() * 1000;
     }
-    if (m_showFps) {                                       // perbarui angka FPS tiap ~1 detik
+    quint32 fc = Core::get().frameCount();                   // gambar ulang hanya jika ada frame baru
+    if (fc != m_lastFc) { m_lastFc = fc; ++m_fpsDraw; update(); }
+    if (m_showFps) {                                         // perbarui angka FPS tiap ~1 detik
         qint64 ms = now / 1000;
         if (m_fpsT == 0) { m_fpsT = ms; m_fpsRun = m_fpsDraw = 0; }
         else if (ms - m_fpsT >= 1000) {
@@ -267,7 +269,7 @@ void EmuWidget::frame() {              // pacing: jalankan frame saat waktunya, 
         }
     }
     int wait = (int)((m_next - now) / 1000);
-    m_t.setInterval(wait < 1 ? 1 : (wait > 20 ? 20 : wait));  // bangun tepat waktu, bukan polling 5ms
+    m_t.setInterval(wait < 1 ? 1 : (wait > 20 ? 20 : wait));
 }
 
 // ---------- posisi tombol layar ----------
@@ -425,7 +427,7 @@ void EmuWidget::buildPadPixmaps() {
             if (b.kind == K_FACE)          { drawFace(pa, r0, b.sym, false);  drawFace(pd, r0, b.sym, true); }
             else if (b.kind == K_SHOULDER) { drawShoulder(pa, r0, b.label, false); drawShoulder(pd, r0, b.label, true); }
             else if (b.kind == K_SYS)      { drawSys(pa, r0, b.label, false); drawSys(pd, r0, b.label, true); }
-            else {                         // D-pad: bagian dasar digambar terpisah, di sini hanya sorotan arah
+            else {
                 pd.setPen(Qt::NoPen);
                 pd.setBrush(QColor(255, 255, 255, 130));
                 pd.drawRoundedRect(QRectF(r0.adjusted(3, 3, -3, -3)), 9, 9);
@@ -441,7 +443,6 @@ void EmuWidget::buildPadPixmaps() {
         drawDpadBase(pb, QRect(QPoint(0, 0), m_dpadRect.size()));
     }
     m_dpadBase = base;
-    // PAD & MENU: digambar sekali, tidak lagi per frame
     QRect pr = padBtnRect(), mr = menuBtnRect();
     m_pmPad = QPixmap(pr.size());  m_pmPad.fill(Qt::transparent);
     m_pmMenu = QPixmap(mr.size()); m_pmMenu.fill(Qt::transparent);
@@ -482,7 +483,7 @@ void EmuWidget::layoutMenu() {
     int total = rh * rows;
     int pw = W * 9 / 10;
     int x = (W - pw) / 2;
-    int y0 = (H - total - 78) / 2 + 34;          // 34 px judul di atas, 44 px ruang pesan di bawah
+    int y0 = (H - total - 78) / 2 + 34;
     int colW = (pw - 16) / cols;
     for (int i = 0; i < n; ++i) {
         int col = i / rows, row = i % rows;
@@ -576,7 +577,7 @@ void EmuWidget::resetOffsets() {
 }
 
 void EmuWidget::activate(int id) {
-    if (id >= MI_KEY0 && id < MI_KEY0 + NACT) {            // mulai menunggu tombol fisik
+    if (id >= MI_KEY0 && id < MI_KEY0 + NACT) {
         m_waitAct = id - MI_KEY0; m_msg.clear();
         update(); return;
     }
@@ -623,8 +624,8 @@ void EmuWidget::activate(int id) {
 }
 
 void EmuWidget::menuTap(const QPoint& pos) {
-    if (m_hit.isValid() && m_hit.elapsed() < 250) return;     // cegah ganda (mouse + touch)
-    if (m_waitAct >= 0) { m_hit.start(); m_waitAct = -1; update(); return; }   // ketuk = batal
+    if (m_hit.isValid() && m_hit.elapsed() < 250) return;
+    if (m_waitAct >= 0) { m_hit.start(); m_waitAct = -1; update(); return; }
     for (int i = 0; i < m_items.size(); ++i) {
         if (m_items[i].r.contains(pos)) { m_hit.start(); m_sel = i; activate(m_items[i].id); return; }
     }
@@ -659,7 +660,7 @@ void EmuWidget::endEdit() {
     goPage(3, 3);
 }
 
-void EmuWidget::clampGroup(int g) {                      // jaga kelompok tetap di dalam layar
+void EmuWidget::clampGroup(int g) {
     QRect r = groupRect(g);
     int dx = 0, dy = 0;
     if (r.left() < 0) dx = -r.left();
@@ -715,7 +716,7 @@ void EmuWidget::paintEvent(QPaintEvent*) {
         p.fillRect(rect(), Qt::black);
     } else {
         QRect r = targetRect(f);
-        if (r.left() > 0) {                               // isi hanya pinggir hitam (lebih ringan)
+        if (r.left() > 0) {
             p.fillRect(0, 0, r.left(), height(), Qt::black);
             p.fillRect(r.right() + 1, 0, width() - r.right() - 1, height(), Qt::black);
         }
@@ -729,26 +730,28 @@ void EmuWidget::paintEvent(QPaintEvent*) {
     }
     if (m_editing) p.fillRect(rect(), QColor(0, 0, 0, 110));
 
-    // Tombol layar: tinggal menyalin pixmap yang sudah dirender (ringan)
-    const qreal op = m_editing ? 0.9 : PADOP[m_padOpIdx];   // transparansi bersama semua tombol layar
+    // Batching setOpacity agar tidak mengganti state QPainter 16x per frame
+    const qreal op = m_editing ? 0.9 : PADOP[m_padOpIdx];
+    p.setOpacity(op);
     if (m_showPad || m_editing) {
-        p.setOpacity(op);
         if (!m_dpadBase.isNull()) p.drawPixmap(m_dpadRect.topLeft(), m_dpadBase);
         for (int i = 0; i < m_btns.size() && i < m_pmIdle.size(); ++i) {
             bool down = Core::get().pressed(m_btns[i].id);
-            p.setOpacity(down ? qMin((qreal)1.0, (qreal)(op + 0.3)) : op);
-            p.drawPixmap(m_btns[i].r.topLeft(), down ? m_pmDown[i] : m_pmIdle[i]);
+            if (down) {
+                p.setOpacity(qMin((qreal)1.0, (qreal)(op + 0.3)));
+                p.drawPixmap(m_btns[i].r.topLeft(), m_pmDown[i]);
+                p.setOpacity(op);
+            } else {
+                p.drawPixmap(m_btns[i].r.topLeft(), m_pmIdle[i]);
+            }
         }
-        p.setOpacity(1.0);
     }
 
-    // Tombol [PAD] (tengah bawah) dan [MENU] (kanan) selalu terlihat
-    p.setOpacity(op);                                     // PAD & MENU ikut pengaturan transparansi
-    if (!m_pmPad.isNull())  p.drawPixmap(padBtnRect().topLeft(),  m_pmPad);     // pixmap hasil cache
+    if (!m_pmPad.isNull())  p.drawPixmap(padBtnRect().topLeft(),  m_pmPad);
     if (!m_pmMenu.isNull()) p.drawPixmap(menuBtnRect().topLeft(), m_pmMenu);
     p.setOpacity(1.0);
 
-    if (m_showFps && !m_fpsText.isEmpty()) {              // penampil FPS (pixmap di-cache, hanya dibuat ulang tiap ~1 detik)
+    if (m_showFps && !m_fpsText.isEmpty()) {
         if (m_pmFps.isNull()) {
             QFont f = pxFont(14, true);
             QFontMetrics fm(f);
@@ -761,11 +764,10 @@ void EmuWidget::paintEvent(QPaintEvent*) {
             pf.setFont(f); pf.setPen(QColor(120, 255, 120));
             pf.drawText(QRect(QPoint(0, 0), sz), Qt::AlignCenter, m_fpsText);
         }
-        p.setOpacity(1.0);
         p.drawPixmap(6, 6, m_pmFps);
     }
 
-    if (m_editing) {                                      // lapisan editor posisi
+    if (m_editing) {
         for (int g = 0; g < G_COUNT; ++g) {
             QRect gr = groupRect(g).adjusted(-4, -4, 4, 4);
             p.setPen(QPen(g == m_dragGrp ? QColor(255, 220, 60) : QColor(255, 255, 255, 200), 1.5, Qt::DashLine));
@@ -825,7 +827,6 @@ void EmuWidget::paintEvent(QPaintEvent*) {
             p.drawText(tr, Qt::AlignVCenter | Qt::AlignLeft, fmt.elidedText(itemText(it.id), Qt::ElideRight, tr.width()));
         }
 
-        // Pesan/petunjuk: digambar PALING AKHIR di bawah layar sehingga tidak tertutup apa pun
         QString note = m_msg;
         bool isMsg = !note.isEmpty();
         if (!isMsg) {
@@ -853,18 +854,16 @@ void EmuWidget::paintEvent(QPaintEvent*) {
 void EmuWidget::applyTouch(const QList<QPoint>& pts) {
     if (!m_showPad) return;
 
-    // D-Pad 8 arah: seluruh kotak D-Pad (termasuk sudutnya) dibagi 8 sektor dari titik tengah.
-    // Sektor diagonal menekan dua arah sekaligus. Tampilan tombol tidak berubah.
-    bool dir[4] = { false, false, false, false };           // kiri, kanan, atas, bawah
+    bool dir[4] = { false, false, false, false };
     QRect dr = m_dpadRect.adjusted(-6, -6, 6, 6);
     QPoint c = m_dpadRect.center();
-    int dead = m_dpadRect.width() / 3 * 3 / 10;              // zona mati kecil di tengah
+    int dead = m_dpadRect.width() / 3 * 3 / 10;
     foreach (const QPoint& pt, pts) {
         if (!dr.contains(pt)) continue;
         int dx = pt.x() - c.x(), dy = pt.y() - c.y();
         if (dx * dx + dy * dy < dead * dead) continue;
         int ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
-        if (ax * 1000 >= ay * 414) dir[dx < 0 ? 0 : 1] = true;   // tan(22.5 derajat) = 0.414
+        if (ax * 1000 >= ay * 414) dir[dx < 0 ? 0 : 1] = true;
         if (ay * 1000 >= ax * 414) dir[dy < 0 ? 2 : 3] = true;
     }
     Core::get().setButton(RETRO_DEVICE_ID_JOYPAD_LEFT,  dir[0]);
@@ -873,7 +872,7 @@ void EmuWidget::applyTouch(const QList<QPoint>& pts) {
     Core::get().setButton(RETRO_DEVICE_ID_JOYPAD_DOWN,  dir[3]);
 
     foreach (const Btn& b, m_btns) {
-        if (b.kind == K_DPAD) continue;                      // sudah ditangani di atas
+        if (b.kind == K_DPAD) continue;
         bool down = false;
         foreach (const QPoint& pt, pts)
             if (b.r.adjusted(-6, -6, 6, 6).contains(pt)) down = true;
@@ -884,7 +883,6 @@ void EmuWidget::applyTouch(const QList<QPoint>& pts) {
 bool EmuWidget::event(QEvent* e) {
     QEvent::Type t = e->type();
 
-    // --- Mode editor posisi tombol: mouse/touch dipakai untuk menyeret ---
     if (m_editing) {
         if (t == QEvent::MouseButtonPress || t == QEvent::MouseMove || t == QEvent::MouseButtonRelease) {
             QMouseEvent* me = static_cast<QMouseEvent*>(e);
@@ -906,7 +904,6 @@ bool EmuWidget::event(QEvent* e) {
         }
     }
 
-    // --- Sentuhan lewat event mouse (selalu dikirim Symbian untuk satu jari) ---
     if (t == QEvent::MouseButtonPress || t == QEvent::MouseMove || t == QEvent::MouseButtonRelease) {
         QMouseEvent* me = static_cast<QMouseEvent*>(e);
         if (m_menuOpen) {
@@ -914,7 +911,7 @@ bool EmuWidget::event(QEvent* e) {
             return true;
         }
         if (t == QEvent::MouseButtonPress && hitUtility(me->pos())) return true;
-        if (!m_touchSeen) {                                // jika tidak ada event touch, pakai mouse
+        if (!m_touchSeen) {
             QList<QPoint> pts;
             if (t != QEvent::MouseButtonRelease) pts << me->pos();
             applyTouch(pts);
@@ -922,7 +919,6 @@ bool EmuWidget::event(QEvent* e) {
         }
     }
 
-    // --- Multitouch (bila tersedia): D-pad + tombol aksi bersamaan ---
     if (t == QEvent::TouchBegin || t == QEvent::TouchUpdate || t == QEvent::TouchEnd) {
         m_touchSeen = true;
         QTouchEvent* te = static_cast<QTouchEvent*>(e);
@@ -943,7 +939,6 @@ bool EmuWidget::event(QEvent* e) {
     return QWidget::event(e);
 }
 
-// Satu langkah navigasi menu (atas/bawah/kiri/kanan)
 void EmuWidget::navStep(int k) {
     int n = m_items.size();
     if (n <= 0) return;
@@ -951,11 +946,11 @@ void EmuWidget::navStep(int k) {
     if (k == Qt::Key_Up)        m_sel = (m_sel + n - 1) % n;
     else if (k == Qt::Key_Down) m_sel = (m_sel + 1) % n;
     else if (k == Qt::Key_Left || k == Qt::Key_Right) {
-        if (m_page == 2) {                                 // 2 kolom: pindah kolom
+        if (m_page == 2) {
             int rows = (n + 1) / 2;
             m_sel = (m_sel + rows) % (rows * 2);
             if (m_sel >= n) m_sel = n - 1;
-        } else if (id == MI_VOL) {                         // geser volume per 10%
+        } else if (id == MI_VOL) {
             m_vol = qBound(0, m_vol + (k == Qt::Key_Right ? 10 : -10), 100);
             applySettings(); saveSettings();
         }
@@ -963,7 +958,6 @@ void EmuWidget::navStep(int k) {
     update();
 }
 
-// Dipanggil berulang selama tombol navigasi ditahan
 void EmuWidget::navTick() {
     int n = m_items.size();
     if (!m_menuOpen || m_editing || m_waitAct >= 0 || m_navKey == 0 || n <= 0) {
@@ -971,8 +965,8 @@ void EmuWidget::navTick() {
     }
     bool horiz = (m_navKey == Qt::Key_Left || m_navKey == Qt::Key_Right);
     int id = (m_sel >= 0 && m_sel < n) ? m_items[m_sel].id : -1;
-    if (horiz && !(m_page != 2 && id == MI_VOL)) { m_navT.stop(); m_navKey = 0; return; }   // hanya slider volume yang diulang
-    m_navT.setInterval(55);                                // kecepatan gulir setelah jeda awal
+    if (horiz && !(m_page != 2 && id == MI_VOL)) { m_navT.stop(); m_navKey = 0; return; }
+    m_navT.setInterval(55);
     navStep(m_navKey);
 }
 
@@ -980,14 +974,14 @@ void EmuWidget::keyPressEvent(QKeyEvent* e) {
     int k = e->key();
     bool reserved = (k == Qt::Key_Backspace || k == Qt::Key_Escape || k == Qt::Key_Menu);
 
-    if (m_editing) {                                       // tombol C/Esc/Menu = selesai mengatur posisi
+    if (m_editing) {
         if (reserved && !e->isAutoRepeat()) endEdit();
         return;
     }
 
     if (m_menuOpen) {
         if (e->isAutoRepeat()) return;
-        if (m_waitAct >= 0) {                              // menangkap tombol fisik untuk mapping
+        if (m_waitAct >= 0) {
             if (reserved) { m_waitAct = -1; m_msg = "Dibatalkan"; }
             else if (k > 0) {
                 int a = m_waitAct;
@@ -999,9 +993,9 @@ void EmuWidget::keyPressEvent(QKeyEvent* e) {
             return;
         }
         if (k == Qt::Key_Up || k == Qt::Key_Down || k == Qt::Key_Left || k == Qt::Key_Right) {
-            navStep(k);                                    // langkah pertama langsung
+            navStep(k);
             m_navKey = k;
-            m_navT.start(320);                             // tahan: jeda 320 ms lalu bergulir cepat
+            m_navT.start(320);
             return;
         }
         int n = m_items.size();
@@ -1013,7 +1007,7 @@ void EmuWidget::keyPressEvent(QKeyEvent* e) {
         return;
     }
 
-    if (reserved) { openMenu(); return; }                  // jeda + menu (berisi Keluar)
+    if (reserved) { openMenu(); return; }
     unsigned id = keyToId(k);
     if (id < 16) { if (!e->isAutoRepeat()) Core::get().setButton(id, true); return; }
     if (k == Qt::Key_Tab || k == Qt::Key_H) togglePad();
