@@ -20,6 +20,10 @@ void retro_get_system_av_info(struct retro_system_av_info*);
 void retro_set_controller_port_device(unsigned, unsigned);
 }
 
+static void defVar(QMap<QByteArray,QByteArray>& m, const char* k, const char* v) {
+    if (!m.contains(QByteArray(k))) m[QByteArray(k)] = QByteArray(v);
+}
+
 Core& Core::get() { static Core c; return c; }
 
 bool Core::envCb(unsigned cmd, void* data) {
@@ -37,7 +41,7 @@ bool Core::envCb(unsigned cmd, void* data) {
         if (it == c.m_vars.end()) return false;
         v->value = it.value().constData(); return true; }
     case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
-        *(bool*)data = false; return true;
+        *(bool*)data = c.m_dirty; c.m_dirty = false; return true;
     case RETRO_ENVIRONMENT_SET_VARIABLES:
     case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2:
     case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2_INTL:
@@ -73,14 +77,15 @@ bool Core::load(const QString& iso, const QString& sys, const QString& save) {
     c.m_sys = sys.toLocal8Bit(); c.m_save = save.toLocal8Bit();
     // Nokia E6 Symbian Anna (ARM11): mulai dengan interpreter untuk kompatibilitas.
     // Dynarec memerlukan executable memory melalui RChunk; belum diimplementasikan.
-    c.m_vars["pcsx_rearmed_frameskip_type"] = "auto";
     c.m_vars["pcsx_rearmed_drc"] = "disabled";
+    defVar(c.m_vars, "pcsx_rearmed_frameskip_type", "auto");
     c.m_vars["pcsx_rearmed_spu_reverb"] = "disabled";
     c.m_vars["pcsx_rearmed_spu_interpolation"] = "off";
     c.m_vars["pcsx_rearmed_dithering"] = "disabled";
-    c.m_vars["pcsx_rearmed_gpu_unai_blending"] = "disabled";
-    c.m_vars["pcsx_rearmed_gpu_unai_lighting"] = "disabled";
-    c.m_vars["pcsx_rearmed_show_bios_bootlogo"] = "disabled";
+    // Pencahayaan harus ON: bila OFF tekstur ber-shading (mis. rumput Harvest Moon) tampil abu-abu.
+    defVar(c.m_vars, "pcsx_rearmed_gpu_unai_lighting", "enabled");
+    defVar(c.m_vars, "pcsx_rearmed_gpu_unai_blending", "disabled");
+    defVar(c.m_vars, "pcsx_rearmed_show_bios_bootlogo", "enabled");
     retro_set_environment(envCb);
     retro_set_video_refresh(videoCb);
     retro_set_audio_sample(audioCb);

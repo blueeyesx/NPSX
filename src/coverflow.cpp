@@ -31,12 +31,21 @@ void CoverFlow::paintEvent(QPaintEvent*) {
     p.setRenderHint(QPainter::SmoothPixmapTransform, !m_drag && !s_scrub);
     p.fillRect(rect(), Qt::black);
 
-    // Tombol keluar (panah kanan) di bawah barisan judul, menempel di pinggir kanan
-    QRect exitRect(width() - 42, 60, 34, 34);
-    p.setPen(QPen(Qt::white, 2.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    p.drawLine(exitRect.left() + 10, exitRect.bottom() - 10, exitRect.right() - 10, exitRect.top() + 10);
-    p.drawLine(exitRect.center().x(), exitRect.top() + 10, exitRect.right() - 10, exitRect.top() + 10);
-    p.drawLine(exitRect.right() - 10, exitRect.top() + 10, exitRect.right() - 10, exitRect.center().y());
+    // Tombol keluar di pojok kiri bawah (diperbesar): kotak bulat + ikon panah + label
+    {
+        QRect er = exitRect();
+        p.setPen(QPen(QColor(255, 255, 255, 110), 1.5));
+        p.setBrush(QColor(255, 255, 255, 28));
+        p.drawRoundedRect(er, 10, 10);
+        QRect ic(er.left(), er.top() + 2, er.width(), 32);
+        p.setPen(QPen(Qt::white, 3.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawLine(ic.center().x() - 11, ic.center().y() + 11, ic.center().x() + 11, ic.center().y() - 11);
+        p.drawLine(ic.center().x() - 1,  ic.center().y() - 11, ic.center().x() + 11, ic.center().y() - 11);
+        p.drawLine(ic.center().x() + 11, ic.center().y() - 11, ic.center().x() + 11, ic.center().y() + 1);
+        p.setFont(QFont("Nokia Sans S60", 8, QFont::Bold));
+        p.drawText(QRect(er.left(), er.bottom() - 19, er.width(), 18), Qt::AlignCenter, "Keluar");
+        p.setBrush(Qt::NoBrush);
+    }
 
     if (m_games.isEmpty()) {
         p.setPen(Qt::white);
@@ -219,8 +228,8 @@ void CoverFlow::mouseReleaseEvent(QMouseEvent* e) {
         return;
     }
 
-    // Sentuh ikon panah di kanan bawah barisan judul untuk keluar aplikasi
-    if (QRect(width() - 52, 54, 52, 44).contains(e->pos())) {
+    // Sentuh tombol Keluar di pojok kiri bawah untuk keluar aplikasi
+    if (exitRect().adjusted(-8, -8, 8, 8).contains(e->pos()) && !m_drag) {
         emit quitRequested();
         return;
     }

@@ -17,5 +17,6 @@ private slots: void tick();
 private:
     QList<Game> m_games; qreal m_pos, m_target; QTimer m_t;
     QPoint m_press; qreal m_pressPos; bool m_drag;
+    QRect exitRect() const { return QRect(8, height() - 8 - 54, 72, 54); }   // pojok kiri bawah
     int coverSize() const { return qMin(width(), height()) * 55 / 100; }
 };

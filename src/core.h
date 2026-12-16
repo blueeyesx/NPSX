@@ -16,6 +16,8 @@ public:
     const QImage& frame() const { return m_frame; }
     bool running() const { return m_running; }
     double fps() const { return m_fps; }
+    // ubah opsi core (berlaku langsung saat game berjalan, ditandai dirty)
+    void setVar(const char* k, const char* v) { m_vars[QByteArray(k)] = QByteArray(v); m_dirty = true; }
 
     // callback libretro (public krn dipanggil C)
     static bool envCb(unsigned cmd, void* data);
@@ -25,8 +27,8 @@ public:
     static void pollCb();
     static int16_t inputCb(unsigned port, unsigned dev, unsigned idx, unsigned id);
 private:
-    Core() : m_running(false), m_fmt(RETRO_PIXEL_FORMAT_RGB565), m_fps(60.0) { for(int i=0;i<16;i++) m_pad[i]=0; }
-    bool m_running; int m_fmt; double m_fps;
+    Core() : m_running(false), m_fmt(RETRO_PIXEL_FORMAT_RGB565), m_fps(60.0), m_dirty(false) { for(int i=0;i<16;i++) m_pad[i]=0; }
+    bool m_running; int m_fmt; double m_fps; bool m_dirty;
     QImage m_frame; QByteArray m_sys, m_save;
     int m_pad[16];
     QMap<QByteArray, QByteArray> m_vars;
