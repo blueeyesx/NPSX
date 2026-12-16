@@ -694,8 +694,8 @@ void EmuWidget::paintEvent(QPaintEvent*) {
     if (m_editing) p.fillRect(rect(), QColor(0, 0, 0, 110));
 
     // Tombol layar: tinggal menyalin pixmap yang sudah dirender (ringan)
+    const qreal op = m_editing ? 0.9 : PADOP[m_padOpIdx];   // transparansi bersama semua tombol layar
     if (m_showPad || m_editing) {
-        qreal op = m_editing ? 0.9 : PADOP[m_padOpIdx];
         p.setOpacity(op);
         if (!m_dpadBase.isNull()) p.drawPixmap(m_dpadRect.topLeft(), m_dpadBase);
         for (int i = 0; i < m_btns.size() && i < m_pmIdle.size(); ++i) {
@@ -708,9 +708,8 @@ void EmuWidget::paintEvent(QPaintEvent*) {
 
     // Tombol [PAD] (tengah bawah) dan [MENU] (kanan) selalu terlihat
     p.setRenderHint(QPainter::Antialiasing, true);
-    p.setOpacity(m_showPad || m_editing ? 0.75 : 0.45);
+    p.setOpacity(op);                                     // PAD & MENU ikut pengaturan transparansi
     drawPill(p, padBtnRect(), "PAD", 14);
-    p.setOpacity(0.75);
     drawPill(p, menuBtnRect(), "MENU", 15);
     p.setOpacity(1.0);
 
