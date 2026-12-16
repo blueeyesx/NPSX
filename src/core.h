@@ -1,0 +1,60 @@
+#pragma once
+#include <QString>
+#include <QImage>
+#include <QByteArray>
+#include <QtGlobal>
+#include <QMap>
+#include "libretro.h"
+
+// Pembungkus tipis libretro API (core di-link statis).
+class Core {
+public:
+    static Core& get();
+    bool load(const QString& isoPath, const QString& sysDir, const QString& saveDir);
+    void unload();
+    void runFrame();                 // satu frame emulasi
+    void setButton(unsigned id, bool down);
+    bool pressed(unsigned id) const { return id < 16 && m_pad[id] != 0; }   // untuk efek tombol ditekan
+    const QImage& frame() const { return m_frame; }
+    bool running() const { return m_running; }
+    double fps() const { return m_fps; }
+    void setVolume(int pct) { m_vol = pct < 0 ? 0 : (pct > 100 ? 100 : pct); }   // 0..100
+    int cpuClock() const { return m_cpuClk; }
+    void setCpuClock(int v) {
+        if (v < 30) v = 30;
+        if (v > 175) v = 175;
+        m_cpuClk = v;
+        setVar("pcsx_rearmed_psxclock", QByteArray::number(v).constData());
+    }
+    void setRgb16(bool on) {
+        if (m_rgb16 == on) return;
+        m_rgb16 = on;
+        if (!m_frame.isNull() && m_fmt != RETRO_PIXEL_FORMAT_XRGB8888)
+            m_frame = m_frame.convertToFormat(on ? QImage::Format_RGB16 : QImage::Format_RGB32);
+    }
+    quint32 frameCount() const { return m_frames; }          // naik tiap frame baru yang digambar core
+    // Save/Load state (slot 1..N) -> <saveDir>/<nama game>.stN
+    QString statePath(int slot) const;
+    bool saveState(int slot);
+    bool loadState(int slot);
+    // ubah opsi core (berlaku langsung saat game berjalan, ditandai dirty)
+    void setVar(const char* k, const char* v) { m_vars[QByteArray(k)] = QByteArray(v); m_dirty = true; }
+
+    // callback libretro (public krn dipanggil C)
+    static bool envCb(unsigned cmd, void* data);
+    static void videoCb(const void* d, unsigned w, unsigned h, size_t pitch);
+    static void audioCb(int16_t, int16_t);
+    static size_t audioBatchCb(const int16_t* d, size_t frames);
+    static void pollCb();
+    static int16_t inputCb(unsigned port, unsigned dev, unsigned idx, unsigned id);
+private:
+    Core() : m_running(false), m_fmt(RETRO_PIXEL_FORMAT_RGB565), m_fps(60.0), m_dirty(false), m_rgb16(true), m_frames(0), m_absCb(0), m_vol(100), m_cpuClk(50) { for(int i=0;i<16;i++) m_pad[i]=0; }
+    bool m_running; int m_fmt; double m_fps; bool m_dirty; bool m_rgb16;
+    quint32 m_frames; QString m_stateName;
+    int m_vol; int m_cpuClk; QByteArray m_abuf;
+    void (*m_absCb)(bool, unsigned, bool);                  // audio buffer status (agar auto-frameskip aktif)
+    QImage m_frame; QByteArray m_sys, m_save;
+    int m_pad[16];
+    QMap<QByteArray, QByteArray> m_vars;
+    friend class AudioOut;
+};
