@@ -25,19 +25,19 @@ jobs:
       - name: Checkout NPSX frontend and pinned PCSX-ReARMed core
         uses: actions/checkout@v4
         with:
-          submodules: recursive
-          fetch-depth: 0
+          submodules: true      # hanya vendor/pcsx_rearmed (tidak rekursif, jauh lebih cepat)
+          fetch-depth: 1
 
       - name: Cache Qt SDK
         id: cache-qtsdk
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: C:\QtSDK
           key: qtsdk-1.2.1-symbian3-win-v2
 
       - name: Cache GCCE
         id: cache-gcce
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: C:\gcce
           key: gcce-4.6.3-arm-2012.03-win-v1
@@ -138,6 +138,13 @@ jobs:
           Get-ChildItem -Path "$dest\Symbian" -Recurse -File -Filter *.7z -ErrorAction SilentlyContinue | Remove-Item -Force
           Remove-Item $installer -Force -ErrorAction SilentlyContinue
 
+      - name: Save Qt SDK cache (segera setelah ekstraksi)
+        if: steps.cache-qtsdk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: C:\QtSDK
+          key: qtsdk-1.2.1-symbian3-win-v2
+
       - name: Configure Qt Symbian SDK junctions and tools
         run: |
           $ErrorActionPreference = "Stop"
@@ -193,11 +200,18 @@ jobs:
           tar -xjf $archive -C "C:\gcce"
           Remove-Item $archive -Force
 
+      - name: Save GCCE cache (segera setelah ekstraksi)
+        if: steps.cache-gcce.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: C:\gcce
+          key: gcce-4.6.3-arm-2012.03-win-v1
+
       - name: Patch upstream Makefile for Nokia E6 ARM11
         if: steps.cache-core.outputs.cache-hit != 'true'
         run: |
           $ErrorActionPreference = "Stop"
-          git -C vendor/pcsx_rearmed submodule update --init --recursive
+          git -C vendor/pcsx_rearmed submodule update --init --depth 1 deps/libretro-common
           @'
           from pathlib import Path
 
@@ -233,11 +247,23 @@ jobs:
           $env:PATH = "$gcceBin;C:\Program Files\Git\usr\bin;C:\QtSDK\mingw\bin;$env:PATH"
           $gnuMake = if (Get-Command make.exe -ErrorAction SilentlyContinue) { "make" } else { "mingw32-make" }
 
+          # Compiler Sourcery bare-metal tidak punya libc: header diambil dari Open C di Symbian SDK
+          $sdk = "C:/QtSDK/Symbian/SDKs/Symbian3Qt474"
+          $compat = (Resolve-Path "..\..\patches\compat").Path -replace '\\','/'
+          foreach ($h in @("epoc32/include/stdapis/stdio.h", "epoc32/include/gcce/gcce.h")) {
+            if (-not (Test-Path "$sdk/$h")) {
+              Write-Host "TIDAK ADA: $sdk/$h"
+              Get-ChildItem "$sdk/epoc32/include" -Directory | Select-Object -First 60 -ExpandProperty Name | Write-Host
+              throw "Header Symbian SDK tidak lengkap: $h"
+            }
+          }
+
           # GCCE 4.6.3 di Windows terkadang mengalami segfault acak; ulangi hingga 3x agar make melanjutkan dari objek terakhir
           $ok = $false
           for ($try = 1; $try -le 3; $try++) {
             Write-Host "=== Build PCSX-ReARMed core (percobaan $try) ==="
-            & $gnuMake -f Makefile.libretro platform=symbian -j4 `
+            & $gnuMake -k -f Makefile.libretro platform=symbian -j4 `
+              SYMBIAN_SDK=$sdk NPSX_COMPAT=$compat `
               CC=arm-none-symbianelf-gcc `
               CXX=arm-none-symbianelf-g++ `
               AR=arm-none-symbianelf-ar `
