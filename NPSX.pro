@@ -28,13 +28,13 @@ exists(src/library.cpp): SOURCES += src/library.cpp
 exists(src/library.h): HEADERS += src/library.h
 
 symbian {
-    TARGET.UID3 = 0xE4E50581
+    TARGET.UID3 = 0xE4E50582
     TARGET.CAPABILITY = ReadUserData WriteUserData UserEnvironment
     TARGET.EPOCHEAPSIZE = 0x400000 0x4000000
     TARGET.EPOCSTACKSIZE = 0x14000
 
     ICON = icon.svg
-    LIBS += -lpcsx_rearmed_libretro_symbian
+    LIBS += -lpcsx_rearmed_libretro_symbian -lws32 -leikcore -lcone
 
     vendorinfo.pkg_prerules = \
         "%{\"NRetro\"}" \
