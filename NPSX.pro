@@ -25,5 +25,5 @@ symbian {
     # Orientasi landscape dikunci di main.cpp
 }
 
-SOURCES += src/main.cpp src/core.cpp src/emuwidget.cpp src/coverflow.cpp src/library.cpp
+SOURCES += src/main.cpp src/core.cpp src/emuwidget.cpp src/coverflow.cpp src/library.cpp src/unwind_stubs.cpp
 HEADERS += src/core.h src/emuwidget.h src/coverflow.h src/library.h
