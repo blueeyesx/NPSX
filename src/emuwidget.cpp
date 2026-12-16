@@ -91,11 +91,12 @@ static QFont pxFont(int px, bool bold) {
 EmuWidget::EmuWidget(QWidget* p) : QWidget(p), m_next(0), m_showPad(true), m_menuOpen(false),
     m_touchSeen(false), m_sel(0), m_page(0), m_waitAct(-1), m_light(true), m_blend(false),
     m_bootlogo(true), m_skip(0), m_slot(1), m_view(0), m_vol(100), m_padSize(1), m_padOpIdx(1),
-    m_editing(false), m_dragGrp(-1), m_lastFc(0) {
+    m_editing(false), m_dragGrp(-1), m_lastFc(0), m_navKey(0) {
     setAttribute(Qt::WA_AcceptTouchEvents);
     setAttribute(Qt::WA_OpaquePaintEvent);
     setFocusPolicy(Qt::StrongFocus);
     connect(&m_t, SIGNAL(timeout()), SLOT(frame()));
+    connect(&m_navT, SIGNAL(timeout()), SLOT(navTick()));
     loadSettings();
     loadKeys();
 }
@@ -228,7 +229,7 @@ bool EmuWidget::start(const QString& path) {
 }
 
 void EmuWidget::stop() {
-    m_t.stop();
+    m_t.stop(); m_navT.stop(); m_navKey = 0;
     m_menuOpen = false; m_editing = false;
     releaseAll();
     Core::get().unload();
@@ -509,6 +510,7 @@ void EmuWidget::openMenu() {
 void EmuWidget::closeMenu() {
     if (!m_menuOpen) return;
     m_menuOpen = false; m_msg.clear(); m_waitAct = -1;
+    m_navT.stop(); m_navKey = 0;
     saveSettings();
     m_next = m_clock.elapsed();
     m_t.start(5);
@@ -607,6 +609,7 @@ QRect EmuWidget::editDoneRect() const  { return QRect(width() / 2 - 130, height(
 QRect EmuWidget::editResetRect() const { return QRect(width() / 2 + 6, height() / 2 - 21, 124, 42); }
 
 void EmuWidget::beginEdit() {
+    m_navT.stop(); m_navKey = 0;
     m_menuOpen = false; m_editing = true; m_dragGrp = -1;
     releaseAll();
     layoutButtons();
@@ -889,6 +892,39 @@ bool EmuWidget::event(QEvent* e) {
     return QWidget::event(e);
 }
 
+// Satu langkah navigasi menu (atas/bawah/kiri/kanan)
+void EmuWidget::navStep(int k) {
+    int n = m_items.size();
+    if (n <= 0) return;
+    int id = (m_sel >= 0 && m_sel < n) ? m_items[m_sel].id : -1;
+    if (k == Qt::Key_Up)        m_sel = (m_sel + n - 1) % n;
+    else if (k == Qt::Key_Down) m_sel = (m_sel + 1) % n;
+    else if (k == Qt::Key_Left || k == Qt::Key_Right) {
+        if (m_page == 2) {                                 // 2 kolom: pindah kolom
+            int rows = (n + 1) / 2;
+            m_sel = (m_sel + rows) % (rows * 2);
+            if (m_sel >= n) m_sel = n - 1;
+        } else if (id == MI_VOL) {                         // geser volume per 10%
+            m_vol = qBound(0, m_vol + (k == Qt::Key_Right ? 10 : -10), 100);
+            applySettings(); saveSettings();
+        }
+    }
+    update();
+}
+
+// Dipanggil berulang selama tombol navigasi ditahan
+void EmuWidget::navTick() {
+    int n = m_items.size();
+    if (!m_menuOpen || m_editing || m_waitAct >= 0 || m_navKey == 0 || n <= 0) {
+        m_navT.stop(); m_navKey = 0; return;
+    }
+    bool horiz = (m_navKey == Qt::Key_Left || m_navKey == Qt::Key_Right);
+    int id = (m_sel >= 0 && m_sel < n) ? m_items[m_sel].id : -1;
+    if (horiz && !(m_page != 2 && id == MI_VOL)) { m_navT.stop(); m_navKey = 0; return; }   // hanya slider volume yang diulang
+    m_navT.setInterval(55);                                // kecepatan gulir setelah jeda awal
+    navStep(m_navKey);
+}
+
 void EmuWidget::keyPressEvent(QKeyEvent* e) {
     int k = e->key();
     bool reserved = (k == Qt::Key_Backspace || k == Qt::Key_Escape || k == Qt::Key_Menu);
@@ -911,20 +947,15 @@ void EmuWidget::keyPressEvent(QKeyEvent* e) {
             update();
             return;
         }
+        if (k == Qt::Key_Up || k == Qt::Key_Down || k == Qt::Key_Left || k == Qt::Key_Right) {
+            navStep(k);                                    // langkah pertama langsung
+            m_navKey = k;
+            m_navT.start(320);                             // tahan: jeda 320 ms lalu bergulir cepat
+            return;
+        }
         int n = m_items.size();
         int id = (m_sel >= 0 && m_sel < n) ? m_items[m_sel].id : -1;
-        if (k == Qt::Key_Up)        m_sel = (m_sel + n - 1) % n;
-        else if (k == Qt::Key_Down) m_sel = (m_sel + 1) % n;
-        else if (k == Qt::Key_Left || k == Qt::Key_Right) {
-            if (m_page == 2) {                             // 2 kolom: pindah kolom
-                int rows = (n + 1) / 2;
-                m_sel = (m_sel + rows) % (rows * 2);
-                if (m_sel >= n) m_sel = n - 1;
-            } else if (id == MI_VOL) {                     // geser volume per 10%
-                m_vol = qBound(0, m_vol + (k == Qt::Key_Right ? 10 : -10), 100);
-                applySettings(); saveSettings();
-            }
-        }
+        if (false) {}
         else if (k == Qt::Key_Return || k == Qt::Key_Enter || k == Qt::Key_Select) { if (id >= 0) activate(id); }
         else if (reserved) { if (m_page != 0) backPage(); else closeMenu(); }
         update();
@@ -938,6 +969,7 @@ void EmuWidget::keyPressEvent(QKeyEvent* e) {
 }
 
 void EmuWidget::keyReleaseEvent(QKeyEvent* e) {
+    if (m_navKey && e->key() == m_navKey && !e->isAutoRepeat()) { m_navT.stop(); m_navKey = 0; }
     unsigned id = keyToId(e->key());
     if (id < 16 && !e->isAutoRepeat()) Core::get().setButton(id, false);
 }

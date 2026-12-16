@@ -25,7 +25,7 @@ signals: void exited();      // kembali ke daftar game
 protected:
     void paintEvent(QPaintEvent*); void keyPressEvent(QKeyEvent*); void keyReleaseEvent(QKeyEvent*);
     bool event(QEvent*);
-private slots: void frame();
+private slots: void frame(); void navTick();
 private:
     struct Btn { QRect r; unsigned id; const char* label; int grp; int kind; int sym; };
     struct Item { QRect r; int id; };
@@ -46,6 +46,7 @@ private:
     // Editor posisi
     bool m_editing; int m_dragGrp; QPoint m_dragStart, m_dragOff0;
     quint32 m_lastFc; QString m_msg;
+    QTimer m_navT; int m_navKey;     // tahan tombol navigasi = menu bergulir cepat
 
     void layoutButtons(); void layoutMenu(); void buildPadPixmaps();
     void applyTouch(const QList<QPoint>& pts);
@@ -59,7 +60,7 @@ private:
     void openMenu(); void closeMenu(); void goPage(int page, int sel = 0); void backPage();
     void activate(int id); void menuTap(const QPoint& pos);
     QString itemText(int id) const; QString pageTitle() const;
-    void togglePad();
+    void togglePad(); void navStep(int key);
     QRect targetRect(const QImage& f) const;
     // editor posisi tombol
     void beginEdit(); void endEdit(); void clampGroup(int g);
