@@ -346,6 +346,13 @@ jobs:
           $env:EPOCROOT = "\QtSDK\Symbian\SDKs\Symbian3Qt474\"
           $env:PATH = "$cppDir;$sdkDir\bin;$sdkDir\epoc32\tools;C:\QtSDK\Symbian\tools\perl\bin;$gcceBin;C:\QtSDK\mingw\bin;$cleanPath"
 
+          # Pasang static core sebagai .lib agar bisa dipakai STATICLIBRARY pada GCCE
+          foreach ($cfg in @("urel", "udeb")) {
+            $libDir = Join-Path $sdkDir "epoc32\release\armv5\$cfg"
+            New-Item -ItemType Directory -Force -Path $libDir | Out-Null
+            Copy-Item "$env:GITHUB_WORKSPACE\core\libpcsx_rearmed_libretro_symbian.a" (Join-Path $libDir "pcsx_rearmed_libretro_symbian.lib") -Force
+          }
+
           Set-Location "C:\NPSX"
           qmake -spec symbian-abld NPSX.pro
           if ($LASTEXITCODE -ne 0) { throw "qmake gagal" }
