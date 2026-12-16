@@ -44,7 +44,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .wine32/drive_c/QtSDK
-          key: qtsdk-1.2.1-symbian3-wine32-v4
+          key: qtsdk-1.2.1-symbian3-wine32-v5
 
       - name: Cache GCCE
         id: cache-gcce
@@ -65,7 +65,9 @@ jobs:
           } 2>&1 | tee "$RUNNER_TEMP/qtsdk-install.log"
 
           DEST="$WINEPREFIX/drive_c/QtSDK"
-          if [ ! -d "$DEST/Symbian/SDKs/Symbian3Qt474" ]; then
+          SDK_DIR="$DEST/Symbian/SDKs/Symbian3Qt474"
+
+          if [ ! -d "$SDK_DIR" ]; then
             echo "=== Fallback: ekstrak arsip 7z dari dalam installer ===" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
             mkdir -p "$DEST" "$RUNNER_TEMP/carve"
             python3 - "$DEST" "$RUNNER_TEMP/carve" <<'PY' 2>&1 | tee -a "$RUNNER_TEMP/qtsdk-install.log"
@@ -94,51 +96,52 @@ jobs:
               os.remove(p)
           PY
 
-            echo "=== Ekstrak arsip SDK Symbian bersarang ke $DEST/Symbian ===" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
-            mkdir -p "$DEST/Symbian"
-            extract_nested() {
-              local archive="$1"
-              local first_entry
-              first_entry="$(7z l -slt "$archive" 2>/dev/null | sed -n 's/^Path = //p' | sed -n '2p')"
-              local out_dir="$DEST/Symbian"
-              if [[ "$first_entry" == Symbian/* || "$first_entry" == Symbian\\* ]]; then
-                out_dir="$DEST"
-              fi
-              echo "Extract $(basename "$archive") -> $out_dir (contoh: $first_entry)" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
-              7z x -y -o"$out_dir" "$archive" >> "$RUNNER_TEMP/qtsdk-install.log" 2>&1
-              rm -f "$archive"
-            }
+            echo "=== Susun SDK Symbian Anna (Symbian3Qt474) dan tools ===" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
+            mkdir -p "$SDK_DIR"
 
-            for pass in 1 2 3 4; do
-              mapfile -d '' nested < <(find "$DEST/Symbian" -type f -iname '*.7z' -print0 2>/dev/null | sort -z)
-              if [ "${#nested[@]}" -eq 0 ]; then break; fi
-              if [ "$pass" -eq 1 ]; then
-                for archive in "${nested[@]}"; do
-                  if [ "$(basename "$archive")" = "symbian3.7z" ]; then
-                    extract_nested "$archive"
-                  fi
-                done
+            # Ekstrak komponen khusus Symbian^3 Anna + Qt 4.7.4 sesuai urutan dependensi
+            SDK_ARCHIVES=(
+              "symbian3.7z"
+              "rvct40_compsupp_s3_ps1.7z"
+              "qt474_symbian.7z"
+              "qt474_symbian_patch.7z"
+              "common-symbian-anna-gcce.7z"
+              "imports-symbian-components-anna-gcce.7z"
+              "imports-symbian-extras-anna-gcce.7z"
+              "imports-symbian-symbian-anna-gcce.7z"
+              "symbian3_mobility_121.7z"
+              "symbian3_nativeapis.7z"
+              "Symbian3Qt474_ovinotifications_110.7z"
+              "qmake_path_patcher_sbsv2.7z"
+            )
+
+            for name in "${SDK_ARCHIVES[@]}"; do
+              archive="$(find "$DEST" -maxdepth 4 -type f -iname "$name" -print -quit 2>/dev/null || true)"
+              if [ -n "$archive" ] && [ -f "$archive" ]; then
+                echo "Extract SDK: $name -> $SDK_DIR" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
+                7z x -y -o"$SDK_DIR" "$archive" >> "$RUNNER_TEMP/qtsdk-install.log" 2>&1 || true
+                rm -f "$archive"
               fi
-              mapfile -d '' nested < <(find "$DEST/Symbian" -type f -iname '*.7z' -print0 2>/dev/null | sort -z)
-              for archive in "${nested[@]}"; do
-                extract_nested "$archive"
-              done
             done
 
-            # Pastikan folder Symbian3Qt474 berada di $DEST/Symbian/SDKs/Symbian3Qt474
-            FOUND_SDK="$(find "$DEST" -maxdepth 4 -type d -iname 'Symbian3Qt474' -print -quit 2>/dev/null || true)"
-            if [ -n "$FOUND_SDK" ] && [ "$FOUND_SDK" != "$DEST/Symbian/SDKs/Symbian3Qt474" ]; then
-              mkdir -p "$DEST/Symbian/SDKs"
-              mv "$FOUND_SDK" "$DEST/Symbian/SDKs/Symbian3Qt474"
-            fi
+            # Ekstrak arsip tools (sbs, perl, mingw) di direktori induknya masing-masing
+            while IFS= read -r -d '' tool_archive; do
+              target_dir="$(dirname "$tool_archive")"
+              echo "Extract tool: $(basename "$tool_archive") -> $target_dir" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
+              7z x -y -o"$target_dir" "$tool_archive" >> "$RUNNER_TEMP/qtsdk-install.log" 2>&1 || true
+              rm -f "$tool_archive"
+            done < <(find "$DEST/Symbian/tools" "$DEST/mingw" -maxdepth 3 -type f -iname '*.7z' -print0 2>/dev/null || true)
+
+            # Bersihkan sisa arsip SDK versi lama (Symbian1 / Qt4.6 / Qt4.7.3) agar cache tetap ringkas
+            find "$DEST/Symbian" -maxdepth 2 -type f -iname '*.7z' -delete 2>/dev/null || true
 
             echo "=== Hasil pencarian SDK Symbian, qmake, makesis ===" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
-            find "$DEST/Symbian" -maxdepth 4 -type d -print 2>/dev/null | sed -n '1,120p' | tee -a "$RUNNER_TEMP/qtsdk-install.log"
-            find "$DEST/Symbian" -type f \( -iname qmake.exe -o -iname makesis.exe -o -iname sbs.bat \) -print 2>/dev/null | sed -n '1,80p' | tee -a "$RUNNER_TEMP/qtsdk-install.log"
+            find "$SDK_DIR" -type f \( -iname qmake.exe -o -iname makesis.exe \) -print 2>/dev/null | tee -a "$RUNNER_TEMP/qtsdk-install.log"
+            find "$DEST" -maxdepth 5 -type f \( -iname sbs.bat -o -iname perl.exe -o -iname mingw32-make.exe \) -print 2>/dev/null | tee -a "$RUNNER_TEMP/qtsdk-install.log"
           fi
 
           wineserver -w
-          test -d "$DEST/Symbian/SDKs/Symbian3Qt474" || {
+          test -d "$SDK_DIR" || {
             echo "Qt SDK Symbian3Qt474 was not installed."
             exit 1
           }
