@@ -12,9 +12,9 @@ symbian {
     TARGET.EPOCSTACKSIZE = 0x14000
     DEFINES += SYMBIAN_BUILD
 
-    # Optimasi spesifik arsitektur ARM1176JZF-S + hardware VFP Nokia E6
-    QMAKE_CFLAGS_RELEASE += -O3 -march=armv6k -mtune=arm1176jzf-s -mfloat-abi=softfp -mfpu=vfp -ffast-math -fomit-frame-pointer
-    QMAKE_CXXFLAGS_RELEASE += -O3 -march=armv6k -mtune=arm1176jzf-s -mfloat-abi=softfp -mfpu=vfp -ffast-math -fomit-frame-pointer
+    # Optimasi spesifik arsitektur ARM1176JZF-S + hardware VFP + mode ARM 32-bit
+    QMAKE_CFLAGS_RELEASE += -O3 -march=armv6k -mtune=arm1176jzf-s -mfloat-abi=softfp -mfpu=vfp -marm -ffast-math -fomit-frame-pointer -fno-strict-aliasing
+    QMAKE_CXXFLAGS_RELEASE += -O3 -march=armv6k -mtune=arm1176jzf-s -mfloat-abi=softfp -mfpu=vfp -marm -ffast-math -fomit-frame-pointer -fno-strict-aliasing
 
     # Static lib core hasil build patch symbian-platform
     MMP_RULES += "STATICLIBRARY pcsx_rearmed_libretro_symbian.lib"
