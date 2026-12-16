@@ -129,7 +129,14 @@ void EmuWidget::loadSettings() {
     m_slot     = s.value("slot", 1).toInt();
     m_view     = s.value("view", 0).toInt();
     m_vol      = s.value("vol", 100).toInt();
-    m_filter   = s.value("filter", 0).toInt();
+    if (s.contains("filter2")) {
+        m_filter = s.value("filter2", 0).toInt();
+    } else {                                            // pengaturan versi lama: urutan filter sudah berubah
+        static const int OLD[] = { FLT_NONE, FLT_NEAREST, FLT_SCALE2X, FLT_SCALE3X, FLT_HQ2X, FLT_HQ4X,
+            FLT_XBRZ2X, FLT_XBRZ3X, FLT_SAI2X, FLT_FXAA, FLT_SCANLINES, FLT_GRAY, FLT_VIVID };
+        int old = s.value("filter", 0).toInt();
+        m_filter = (old >= 0 && old < 13) ? OLD[old] : FLT_NONE;
+    }
     m_padSize  = s.value("psz", 1).toInt();
     m_padOpIdx = s.value("pop", 1).toInt();
     int clk    = s.value("cpuclk", 50).toInt();
@@ -156,7 +163,7 @@ void EmuWidget::saveSettings() {
     s.setValue("light", m_light); s.setValue("blend", m_blend); s.setValue("fastgpu", m_fastGpu); s.setValue("showfps", m_showFps);
     s.setValue("bootlogo", m_bootlogo); s.setValue("skip", m_skip); s.setValue("cpuclk", Core::get().cpuClock());
     s.setValue("pad", m_showPad); s.setValue("slot", m_slot); s.setValue("view", m_view);
-    s.setValue("vol", m_vol); s.setValue("filter", m_filter); s.setValue("psz", m_padSize); s.setValue("pop", m_padOpIdx);
+    s.setValue("vol", m_vol); s.setValue("filter2", m_filter); s.setValue("psz", m_padSize); s.setValue("pop", m_padOpIdx);
     for (int g = 0; g < G_COUNT; ++g) {
         s.setValue("off/" + QString::number(g) + "x", m_off[g].x());
         s.setValue("off/" + QString::number(g) + "y", m_off[g].y());

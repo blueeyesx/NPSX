@@ -8,8 +8,9 @@ typedef unsigned char  u8;
 typedef unsigned short u16;
 
 static const char* const NAMES[FLT_COUNT] = {
-    "None", "Nearest-neighbor", "Scale2x", "Scale3x", "HQ2X", "HQ4X",
-    "xBRZ 2x", "xBRZ 3x", "Super 2xSaI", "FXAA", "Scanlines", "Grayscale", "Vivid"
+    "None", "Nearest-neighbor", "Scanlines", "Scanlines Vivid", "Vivid",
+    "Super 2xSaI", "Scale2x", "Scale3x", "HQ2X", "HQ4X",
+    "xBRZ 2x", "xBRZ 3x", "Grayscale", "FXAA"
 };
 
 const char* fltName(int f) { return (f >= 0 && f < FLT_COUNT) ? NAMES[f] : "?"; }
@@ -33,7 +34,7 @@ int fltPlan(int f, int sw, int sh, int tw, int th, int* ow, int* oh) {
     case FLT_FXAA:
         if (tw < 8 || th < 8 || (long)tw * th > 700000L) return FLT_NONE;
         *ow = tw; *oh = th; return f;
-    case FLT_SCANLINES:
+    case FLT_SCANLINES: case FLT_SCANLINES_VIVID:
         if (sh <= 288) *oh = sh * 2;
         return f;
     case FLT_GRAY: case FLT_VIVID: return f;
@@ -439,23 +440,50 @@ static void hqx2(const u32* p, int ps, int w, int h, u32* d, int ds) {
     }
 }
 
-// ---------------------------------------------------------------- Scanlines / Grayscale / Vivid
+// ---------------------------------------------------------------- Scanlines / Scanlines Vivid / Grayscale / Vivid
 static inline u32 dark(u32 c) {                  // ~62% kecerahan
     return 0xFF000000u | (((c >> 1) & 0x7F7F7Fu) + ((c >> 3) & 0x1F1F1Fu));
 }
 
-static void scanlines(const u32* s, int ss, int w, int h, u32* d, int ds, int oh) {
-    if (oh == h * 2) {
-        for (int y = 0; y < h; ++y) {
-            const u32* r = s + (long)y * ss;
-            u32* a = d + (long)(2 * y) * ds; u32* b = a + ds;
-            for (int x = 0; x < w; ++x) { a[x] = r[x]; b[x] = dark(r[x]); }
+static void vividRow(const u32* r, u32* o, int w) {
+    static u8 lut[1536]; static bool init = false;     // kontras ringan + clamp, indeks = v + 512
+    if (!init) {
+        for (int i = 0; i < 1536; ++i) {
+            int v = i - 512;
+            v = (((v - 128) * 276) >> 8) + 128;
+            lut[i] = (u8)(v < 0 ? 0 : (v > 255 ? 255 : v));
         }
-    } else {
-        for (int y = 0; y < h; ++y) {
-            const u32* r = s + (long)y * ss; u32* a = d + (long)y * ds;
-            if (y & 1) for (int x = 0; x < w; ++x) a[x] = dark(r[x]);
-            else       for (int x = 0; x < w; ++x) a[x] = r[x];
+        init = true;
+    }
+    for (int x = 0; x < w; ++x) {
+        u32 c = r[x];
+        int R = (c >> 16) & 255, G = (c >> 8) & 255, B = c & 255;
+        int l = (77 * R + 150 * G + 29 * B) >> 8;
+        R = l + (((R - l) * 380) >> 8); G = l + (((G - l) * 380) >> 8); B = l + (((B - l) * 380) >> 8);   // saturasi x1.48
+        if (R < -500) R = -500; if (R > 1000) R = 1000;
+        if (G < -500) G = -500; if (G > 1000) G = 1000;
+        if (B < -500) B = -500; if (B > 1000) B = 1000;
+        o[x] = 0xFF000000u | ((u32)lut[R + 512] << 16) | ((u32)lut[G + 512] << 8) | lut[B + 512];
+    }
+}
+
+static void vivid(const u32* s, int ss, int w, int h, u32* d, int ds) {
+    for (int y = 0; y < h; ++y) vividRow(s + (long)y * ss, d + (long)y * ds, w);
+}
+
+// viv = true: warna dibuat vivid dulu, baru diberi garis gelap (Scanlines Vivid)
+static void scanlines(const u32* s, int ss, int w, int h, u32* d, int ds, int oh, bool viv) {
+    bool twice = (oh == h * 2);
+    for (int y = 0; y < h; ++y) {
+        const u32* r = s + (long)y * ss;
+        u32* a = d + (long)(twice ? 2 * y : y) * ds;
+        if (viv) vividRow(r, a, w);
+        else     memcpy(a, r, (size_t)w * sizeof(u32));
+        if (twice) {
+            u32* b = a + ds;
+            for (int x = 0; x < w; ++x) b[x] = dark(a[x]);
+        } else if (y & 1) {
+            for (int x = 0; x < w; ++x) a[x] = dark(a[x]);
         }
     }
 }
@@ -467,31 +495,6 @@ static void grayscale(const u32* s, int ss, int w, int h, u32* d, int ds) {
             u32 c = r[x];
             u32 l = (77 * ((c >> 16) & 255) + 150 * ((c >> 8) & 255) + 29 * (c & 255)) >> 8;
             o[x] = 0xFF000000u | (l * 0x010101u);
-        }
-    }
-}
-
-static void vivid(const u32* s, int ss, int w, int h, u32* d, int ds) {
-    static u8 lut[1536]; static bool init = false;     // kontras ringan + clamp, indeks = v + 512
-    if (!init) {
-        for (int i = 0; i < 1536; ++i) {
-            int v = i - 512;
-            v = (((v - 128) * 276) >> 8) + 128;
-            lut[i] = (u8)(v < 0 ? 0 : (v > 255 ? 255 : v));
-        }
-        init = true;
-    }
-    for (int y = 0; y < h; ++y) {
-        const u32* r = s + (long)y * ss; u32* o = d + (long)y * ds;
-        for (int x = 0; x < w; ++x) {
-            u32 c = r[x];
-            int R = (c >> 16) & 255, G = (c >> 8) & 255, B = c & 255;
-            int l = (77 * R + 150 * G + 29 * B) >> 8;
-            R = l + (((R - l) * 380) >> 8); G = l + (((G - l) * 380) >> 8); B = l + (((B - l) * 380) >> 8);   // saturasi x1.48
-            if (R < -500) R = -500; if (R > 1000) R = 1000;
-            if (G < -500) G = -500; if (G > 1000) G = 1000;
-            if (B < -500) B = -500; if (B > 1000) B = 1000;
-            o[x] = 0xFF000000u | ((u32)lut[R + 512] << 16) | ((u32)lut[G + 512] << 8) | lut[B + 512];
         }
     }
 }
@@ -583,7 +586,8 @@ void fltRun(int eff, const unsigned* src, int ss, int sw, int sh, unsigned* dst,
         }
         break; }
     case FLT_FXAA:      fxaa(src, ss, sw, sh, dst, ds, ow, oh); break;
-    case FLT_SCANLINES: scanlines(src, ss, sw, sh, dst, ds, oh); break;
+    case FLT_SCANLINES:       scanlines(src, ss, sw, sh, dst, ds, oh, false); break;
+    case FLT_SCANLINES_VIVID: scanlines(src, ss, sw, sh, dst, ds, oh, true); break;
     case FLT_GRAY:      grayscale(src, ss, sw, sh, dst, ds); break;
     case FLT_VIVID:     vivid(src, ss, sw, sh, dst, ds); break;
     default: break;
