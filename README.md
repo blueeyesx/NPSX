@@ -7,6 +7,7 @@ Core: PCSX-ReARMed (libretro, di-link statis). Frontend: Qt 4.7 (Nokia Qt SDK 1.
 - `src/core.*` — host libretro (video RGB565, audio QAudioOutput, input, opsi core ringan).
 - `src/coverflow.*` — menu utama cover-flow (swipe/ketuk; kiri/kanan + Select; Backspace = keluar).
 - `src/emuwidget.*` — layar game: tombol fisik + overlay multitouch; Backspace = kembali ke menu; Tab = sembunyikan overlay.
+- `src/filters.*` — filter video software (Menu > Video > Filter): None, Nearest-neighbor, Scale2x, Scale3x, HQ2X, HQ4X, xBRZ 2x/3x, Super 2xSaI, FXAA, Scanlines, Grayscale, Vivid. Tanpa Qt, bisa diuji di PC. Filter aktif = core memberi frame asli (RGB32, resolusi PSX); frame diproses sekali per frame lalu di-cache.
 - `src/library.*` — pindai `.cue/.bin/.iso/.img/.chd/.pbp`; cover = `nama.jpg/png` di folder yang sama.
 
 ## Cara build (di PC)
@@ -27,3 +28,10 @@ Core: PCSX-ReARMed (libretro, di-link statis). Frontend: Qt 4.7 (Nokia Qt SDK 1.
 `.github/workflows/build.yml` memasang Qt SDK 1.2.1 dan GCCE 4.6.3 (cache), menambal dan membangun core,
 lalu membangun NPSX menjadi `.sis` (artifact). Taruh tree `pcsx_rearmed-libretro-devbuild` di folder `pcsx_rearmed/` pada repo.
 Belum pernah dijalankan: instalasi senyap Qt SDK (`.github/ci/qtsdk-install.qs`) dan path SDK di langkah "Set PATH" paling mungkin perlu disesuaikan.
+
+## Filter video
+- Pilih di Menu > Video > Filter (kiri/kanan, atau ketuk sisi kiri baris = sebelumnya, ketuk lainnya = berikutnya).
+- Filter pembesar (Scale/HQ/xBRZ/SAI) menghasilkan 2x/3x/4x lalu dikecilkan halus ke layar (3x, 4x). Untuk sumber besar (mode hi-res PSX) skala otomatis diturunkan.
+- HQ2X/HQ4X: deteksi pola memakai ambang YUV ala hqx, tetapi aturan campurnya tulisan sendiri (bukan tabel 256 kasus asli); HQ4X = Scale2x lalu HQ 2x.
+- xBRZ: implementasi ulang dengan jarak warna bilangan bulat (hasil mirip, tidak persis bit-per-bit dengan xBRZ asli). FXAA: pendekatan CPU ringan tanpa pencarian ujung tepi.
+- Belum diukur di perangkat: HQ4X, xBRZ, SAI dan FXAA menambah beban CPU ARM11 per frame; pakai Frameskip bila FPS turun.
