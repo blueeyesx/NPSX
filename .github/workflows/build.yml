@@ -238,6 +238,25 @@ jobs:
           print("Makefile.libretro berhasil diperbarui.")
           '@ | python -
 
+      - name: Patch C++ sources for GCC 4.6 (designated initializers)
+        if: steps.cache-core.outputs.cache-hit != 'true'
+        run: |
+          $ErrorActionPreference = "Stop"
+          @'
+          import re
+          from pathlib import Path
+          pat = re.compile(r'PtrUnion\s+(\w+)\s*=\s*\{\s*\.ptr\s*=\s*(.+?)\s*\};')
+          total = 0
+          for name in ("gpulib_if.cpp", "gpu_command.h"):
+              p = Path("vendor/pcsx_rearmed/plugins/gpu_unai") / name
+              src = p.read_text(encoding="utf-8")
+              new, n = pat.subn(lambda m: "PtrUnion %s; %s.ptr = %s;" % (m.group(1), m.group(1), m.group(2)), src)
+              if n: p.write_text(new, encoding="utf-8")
+              total += n
+              print(name, n, "penggantian")
+          if total == 0: print("peringatan: tidak ada yang diganti (mungkin sudah di-patch)")
+          '@ | python -
+
       - name: Build PCSX-ReARMed static core for ARM11
         if: steps.cache-core.outputs.cache-hit != 'true'
         working-directory: vendor/pcsx_rearmed
