@@ -2,6 +2,7 @@
 #include <QString>
 #include <QImage>
 #include <QByteArray>
+#include <QtGlobal>
 #include <QMap>
 #include "libretro.h"
 
@@ -16,6 +17,12 @@ public:
     const QImage& frame() const { return m_frame; }
     bool running() const { return m_running; }
     double fps() const { return m_fps; }
+    void setVolume(int pct) { m_vol = pct < 0 ? 0 : (pct > 100 ? 100 : pct); }   // 0..100
+    quint32 frameCount() const { return m_frames; }          // naik tiap frame baru yang digambar core
+    // Save/Load state (slot 1..N) -> <saveDir>/<nama game>.stN
+    QString statePath(int slot) const;
+    bool saveState(int slot);
+    bool loadState(int slot);
     // ubah opsi core (berlaku langsung saat game berjalan, ditandai dirty)
     void setVar(const char* k, const char* v) { m_vars[QByteArray(k)] = QByteArray(v); m_dirty = true; }
 
@@ -27,8 +34,11 @@ public:
     static void pollCb();
     static int16_t inputCb(unsigned port, unsigned dev, unsigned idx, unsigned id);
 private:
-    Core() : m_running(false), m_fmt(RETRO_PIXEL_FORMAT_RGB565), m_fps(60.0), m_dirty(false) { for(int i=0;i<16;i++) m_pad[i]=0; }
+    Core() : m_running(false), m_fmt(RETRO_PIXEL_FORMAT_RGB565), m_fps(60.0), m_dirty(false), m_frames(0), m_absCb(0), m_vol(100) { for(int i=0;i<16;i++) m_pad[i]=0; }
     bool m_running; int m_fmt; double m_fps; bool m_dirty;
+    quint32 m_frames; QString m_stateName;
+    int m_vol; QByteArray m_abuf;
+    void (*m_absCb)(bool, unsigned, bool);                  // audio buffer status (agar auto-frameskip aktif)
     QImage m_frame; QByteArray m_sys, m_save;
     int m_pad[16];
     QMap<QByteArray, QByteArray> m_vars;

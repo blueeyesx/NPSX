@@ -1,5 +1,7 @@
 #include "core.h"
 #include <QFile>
+#include <QDir>
+#include <QFileInfo>
 #include <string.h>
 #include <QAudioOutput>
 #include <QAudioFormat>
@@ -18,6 +20,20 @@ bool retro_load_game(const struct retro_game_info*);
 void retro_unload_game(void); void retro_run(void);
 void retro_get_system_av_info(struct retro_system_av_info*);
 void retro_set_controller_port_device(unsigned, unsigned);
+size_t retro_serialize_size(void);
+bool retro_serialize(void*, size_t);
+bool retro_unserialize(const void*, size_t);
+}
+
+static quint32* g_lut = 0;                    // RGB565 -> 0xFFRRGGBB (konversi cepat 1 lookup/piksel)
+static void buildLut() {
+    if (g_lut) return;
+    g_lut = new quint32[65536];
+    for (quint32 i = 0; i < 65536; i++) {
+        quint32 r = (i >> 11) & 31, g = (i >> 5) & 63, b = i & 31;
+        r = (r << 3) | (r >> 2); g = (g << 2) | (g >> 4); b = (b << 3) | (b >> 2);
+        g_lut[i] = 0xFF000000u | (r << 16) | (g << 8) | b;
+    }
 }
 
 static void defVar(QMap<QByteArray,QByteArray>& m, const char* k, const char* v) {
@@ -40,6 +56,11 @@ bool Core::envCb(unsigned cmd, void* data) {
         QMap<QByteArray,QByteArray>::iterator it = c.m_vars.find(v->key);
         if (it == c.m_vars.end()) return false;
         v->value = it.value().constData(); return true; }
+#ifdef RETRO_ENVIRONMENT_SET_AUDIO_BUFFER_STATUS_CALLBACK
+    case RETRO_ENVIRONMENT_SET_AUDIO_BUFFER_STATUS_CALLBACK: {
+        const struct retro_audio_buffer_status_callback* cb = (const struct retro_audio_buffer_status_callback*)data;
+        c.m_absCb = cb ? cb->callback : 0; return true; }
+#endif
     case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
         *(bool*)data = c.m_dirty; c.m_dirty = false; return true;
     case RETRO_ENVIRONMENT_SET_VARIABLES:
@@ -54,18 +75,48 @@ bool Core::envCb(unsigned cmd, void* data) {
 }
 
 void Core::videoCb(const void* d, unsigned w, unsigned h, size_t pitch) {
-    if (!d) return;
+    if (!d) return;                                   // frame di-skip oleh core
     Core& c = get();
     if (c.m_frame.width() != (int)w || c.m_frame.height() != (int)h)
-        c.m_frame = QImage(w, h, QImage::Format_RGB16);
-    for (unsigned y = 0; y < h; y++)
-        memcpy(c.m_frame.scanLine(y), (const char*)d + y*pitch, w*2);
+        c.m_frame = QImage(w, h, QImage::Format_RGB32);   // RGB32: jalur skala tercepat di Qt
+    if (c.m_fmt == RETRO_PIXEL_FORMAT_XRGB8888) {
+        for (unsigned y = 0; y < h; y++) {
+            quint32* dst = (quint32*)c.m_frame.scanLine(y);
+            const quint32* src = (const quint32*)((const char*)d + y * pitch);
+            for (unsigned x = 0; x < w; x++) dst[x] = src[x] | 0xFF000000u;
+        }
+    } else {
+        buildLut();
+        const quint32* lut = g_lut;
+        for (unsigned y = 0; y < h; y++) {
+            quint32* dst = (quint32*)c.m_frame.scanLine(y);
+            const quint16* src = (const quint16*)((const char*)d + y * pitch);
+            for (unsigned x = 0; x < w; x++) dst[x] = lut[src[x]];
+        }
+    }
+    c.m_frames++;
 }
 
 void Core::audioCb(int16_t, int16_t) {}
 size_t Core::audioBatchCb(const int16_t* d, size_t frames) {
-    if (g_aio && g_ao->bytesFree() >= (int)(frames*4)) g_aio->write((const char*)d, frames*4);
-    return frames; }
+    Core& c = get();
+    if (g_aio && g_ao->bytesFree() >= (int)(frames * 4)) {
+        if (c.m_vol >= 100) {
+            g_aio->write((const char*)d, frames * 4);
+        } else {
+            c.m_abuf.resize((int)(frames * 4));
+            if (c.m_vol <= 0) {
+                c.m_abuf.fill(0);                         // senyap, tetap tulis agar buffer mengalir
+            } else {
+                int v = c.m_vol * 256 / 100;
+                int16_t* o = (int16_t*)c.m_abuf.data();
+                for (size_t i = 0; i < frames * 2; i++) o[i] = (int16_t)((d[i] * v) >> 8);
+            }
+            g_aio->write(c.m_abuf.constData(), frames * 4);
+        }
+    }
+    return frames;
+}
 void Core::pollCb() {}
 int16_t Core::inputCb(unsigned port, unsigned dev, unsigned, unsigned id) {
     if (port != 0 || dev != RETRO_DEVICE_JOYPAD || id > 15) return 0;
@@ -75,6 +126,7 @@ int16_t Core::inputCb(unsigned port, unsigned dev, unsigned, unsigned id) {
 bool Core::load(const QString& iso, const QString& sys, const QString& save) {
     Core& c = *this;
     c.m_sys = sys.toLocal8Bit(); c.m_save = save.toLocal8Bit();
+    c.m_stateName = QFileInfo(iso).completeBaseName(); c.m_absCb = 0; c.m_frames = 0;
     // Nokia E6 Symbian Anna (ARM11): mulai dengan interpreter untuk kompatibilitas.
     // Dynarec memerlukan executable memory melalui RChunk; belum diimplementasikan.
     c.m_vars["pcsx_rearmed_drc"] = "disabled";
@@ -103,7 +155,46 @@ bool Core::load(const QString& iso, const QString& sys, const QString& save) {
     g_ao = new QAudioOutput(f); g_ao->setBufferSize(16384); g_aio = g_ao->start();
     m_running = true; return true;
 }
-void Core::unload() { if (!m_running) return; retro_unload_game(); retro_deinit(); m_running = false;
+void Core::unload() { if (!m_running) return; m_absCb = 0; retro_unload_game(); retro_deinit(); m_running = false;
     if (g_ao) { g_ao->stop(); delete g_ao; g_ao = 0; g_aio = 0; } }
-void Core::runFrame() { if (m_running) retro_run(); }
+void Core::runFrame() {
+    if (!m_running) return;
+    if (m_absCb && g_ao) {                          // laporkan isi buffer audio -> auto frameskip core
+        int bs = g_ao->bufferSize();
+        int used = bs - g_ao->bytesFree();
+        unsigned occ = bs > 0 ? (unsigned)((used * 100) / bs) : 0;
+        m_absCb(true, occ, occ < 25);
+    }
+    retro_run();
+}
+
+QString Core::statePath(int slot) const {
+    return QString::fromLocal8Bit(m_save.constData()) + "/" + m_stateName + ".st" + QString::number(slot);
+}
+
+bool Core::saveState(int slot) {
+    if (!m_running) return false;
+    size_t n = retro_serialize_size();
+    if (!n) return false;
+    QByteArray buf; buf.resize((int)n);
+    if (buf.size() != (int)n) return false;
+    if (!retro_serialize(buf.data(), n)) return false;
+    QString path = statePath(slot);
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) return false;
+    qint64 w = f.write(buf);
+    f.close();
+    return w == buf.size();
+}
+
+bool Core::loadState(int slot) {
+    if (!m_running) return false;
+    QFile f(statePath(slot));
+    if (!f.open(QIODevice::ReadOnly)) return false;
+    QByteArray buf = f.readAll();
+    f.close();
+    if (buf.isEmpty()) return false;
+    return retro_unserialize(buf.constData(), (size_t)buf.size());
+}
 void Core::setButton(unsigned id, bool down) { if (id < 16) m_pad[id] = down ? 1 : 0; }

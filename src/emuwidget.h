@@ -4,6 +4,8 @@
 #include <QTime>
 #include <QMap>
 #include <QList>
+#include <QString>
+#include <QImage>
 class EmuWidget : public QWidget {
     Q_OBJECT
 public:
@@ -22,9 +24,13 @@ private:
     QTimer m_t; QTime m_clock; qint64 m_next;
     QTime m_hit;
     bool m_showPad, m_menuOpen, m_touchSeen;
-    int m_sel;
+    int m_sel;                      // indeks item terpilih pada m_items
+    int m_page;                     // 0 menu utama, 1 pengaturan, 2 atur tombol fisik
+    int m_waitAct;                  // >=0: menunggu penekanan tombol fisik untuk aksi ini
+    QMap<int, unsigned> m_keymap;   // kode tombol fisik -> id joypad
     // Setelan (disimpan lewat QSettings)
-    bool m_light, m_blend, m_bootlogo; int m_skip;
+    bool m_light, m_blend, m_bootlogo; int m_skip, m_slot, m_view, m_vol;
+    quint32 m_lastFc; QString m_msg;
 
     void layoutButtons(); void layoutMenu();
     void applyTouch(const QList<QPoint>& pts);
@@ -33,7 +39,11 @@ private:
     bool hitUtility(const QPoint& pos);
     void releaseAll();
     void loadSettings(); void saveSettings(); void applySettings();
-    void openMenu(); void closeMenu(); void activate(int id); void menuTap(const QPoint& pos);
-    QString itemText(int id) const;
+    void defaultKeys(); void loadKeys(); void saveKeys(); void bindKey(int act, int key);
+    QString keysText(unsigned id) const;
+    void openMenu(); void closeMenu(); void goPage(int page, int sel = 0);
+    void activate(int id); void menuTap(const QPoint& pos);
+    QString itemText(int id) const; QString pageTitle() const;
     void togglePad();
+    QRect targetRect(const QImage& f) const;
 };

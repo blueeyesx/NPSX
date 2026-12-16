@@ -31,19 +31,17 @@ void CoverFlow::paintEvent(QPaintEvent*) {
     p.setRenderHint(QPainter::SmoothPixmapTransform, !m_drag && !s_scrub);
     p.fillRect(rect(), Qt::black);
 
-    // Tombol keluar di pojok kiri bawah (diperbesar): kotak bulat + ikon panah + label
+    // Tombol keluar di pojok kanan bawah: kotak bulat + ikon panah saja (tanpa tulisan)
     {
         QRect er = exitRect();
         p.setPen(QPen(QColor(255, 255, 255, 110), 1.5));
         p.setBrush(QColor(255, 255, 255, 28));
         p.drawRoundedRect(er, 10, 10);
-        QRect ic(er.left(), er.top() + 2, er.width(), 32);
+        QRect ic = er;
         p.setPen(QPen(Qt::white, 3.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p.drawLine(ic.center().x() - 11, ic.center().y() + 11, ic.center().x() + 11, ic.center().y() - 11);
         p.drawLine(ic.center().x() - 1,  ic.center().y() - 11, ic.center().x() + 11, ic.center().y() - 11);
         p.drawLine(ic.center().x() + 11, ic.center().y() - 11, ic.center().x() + 11, ic.center().y() + 1);
-        p.setFont(QFont("Nokia Sans S60", 8, QFont::Bold));
-        p.drawText(QRect(er.left(), er.bottom() - 19, er.width(), 18), Qt::AlignCenter, "Keluar");
         p.setBrush(Qt::NoBrush);
     }
 
@@ -59,14 +57,14 @@ void CoverFlow::paintEvent(QPaintEvent*) {
     // Header 2 baris: disembunyikan sementara saat jari menggeser bilah alfabet bawah
     if (!s_scrub) {
         p.setPen(QColor(220, 220, 220));
-        QFont f1("Nokia Sans S60", 11);
+        QFont f1("Nokia Sans S60"); f1.setPixelSize(15);
         p.setFont(f1);
-        p.drawText(QRect(16, 6, width() - 32, 22), Qt::AlignHCenter | Qt::AlignVCenter, "NPSX");
+        p.drawText(QRect(16, 4, width() - 32, 20), Qt::AlignHCenter | Qt::AlignVCenter, "NPSX");
 
         p.setPen(Qt::white);
-        QFont f2("Nokia Sans S60", 15, QFont::Bold);
+        QFont f2("Nokia Sans S60"); f2.setPixelSize(22); f2.setBold(true);
         p.setFont(f2);
-        p.drawText(QRect(16, 28, width() - 32, 28), Qt::AlignHCenter | Qt::AlignVCenter,
+        p.drawText(QRect(16, 26, width() - 32, 30), Qt::AlignHCenter | Qt::AlignVCenter,
                    QFontMetrics(f2).elidedText(m_games[idx].title, Qt::ElideRight, width() - 32));
     }
 
@@ -228,7 +226,7 @@ void CoverFlow::mouseReleaseEvent(QMouseEvent* e) {
         return;
     }
 
-    // Sentuh tombol Keluar di pojok kiri bawah untuk keluar aplikasi
+    // Sentuh tombol Keluar di pojok kanan bawah untuk keluar aplikasi
     if (exitRect().adjusted(-8, -8, 8, 8).contains(e->pos()) && !m_drag) {
         emit quitRequested();
         return;
