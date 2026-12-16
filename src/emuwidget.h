@@ -12,7 +12,8 @@
 #include <QPainter>
 
 // Kelompok tombol layar yang posisinya bisa digeser
-enum { G_DPAD = 0, G_ACTION, G_LSH, G_RSH, G_SYS, G_MENU, G_PAD, G_COUNT };
+// Urutan angka dipertahankan agar posisi tersimpan lama tetap cocok (2=L1, 3=R1, 4=Select, 5=MENU, 6=PAD)
+enum { G_DPAD = 0, G_ACTION, G_L1, G_R1, G_SELECT, G_MENU, G_PAD, G_L2, G_START, G_R2, G_COUNT };
 
 class EmuWidget : public QWidget {
     Q_OBJECT

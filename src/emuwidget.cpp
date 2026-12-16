@@ -24,7 +24,7 @@ enum { K_DPAD = 0, K_FACE, K_SHOULDER, K_SYS };
 enum { SYM_TRI = 0, SYM_CIRCLE, SYM_CROSS, SYM_SQUARE };
 
 static const qreal PADOP[4] = { 0.25, 0.40, 0.55, 0.75 };
-static const char* GROUPNAME[G_COUNT] = { "D-Pad", "Aksi", "L1/L2", "R1/R2", "Select/Start", "MENU", "PAD" };
+static const char* GROUPNAME[G_COUNT] = { "D-Pad", "Aksi", "L1", "R1", "Select", "MENU", "PAD", "L2", "Start", "R2" };
 
 // Aksi yang bisa di-mapping ke tombol fisik
 struct Act { const char* name; unsigned id; };
@@ -115,6 +115,10 @@ void EmuWidget::loadSettings() {
     for (int g = 0; g < G_COUNT; ++g)
         m_off[g] = QPoint(s.value("off/" + QString::number(g) + "x", 0).toInt(),
                           s.value("off/" + QString::number(g) + "y", 0).toInt());
+    // Migrasi: dulu L1+L2, R1+R2, Select+Start satu kelompok -> salin posisinya ke pasangan barunya
+    if (!s.contains("off/" + QString::number(G_L2) + "x"))    m_off[G_L2]    = m_off[G_L1];
+    if (!s.contains("off/" + QString::number(G_R2) + "x"))    m_off[G_R2]    = m_off[G_R1];
+    if (!s.contains("off/" + QString::number(G_START) + "x")) m_off[G_START] = m_off[G_SELECT];
     if (m_skip < 0 || m_skip > 4) m_skip = 0;
     if (m_slot < 1 || m_slot > 5) m_slot = 1;
     if (m_view < 0 || m_view > 1) m_view = 0;
@@ -289,17 +293,17 @@ void EmuWidget::layoutButtons() {
 
     int bw = s * 6 / 5, bh = s * 2 / 3;
     int ly = H / 2 - bh - 4;
-    ADD(pad,          ly,          bw, bh, RETRO_DEVICE_ID_JOYPAD_L,  "L1", G_LSH, K_SHOULDER, 0)
-    ADD(pad,          ly + bh + 4, bw, bh, RETRO_DEVICE_ID_JOYPAD_L2, "L2", G_LSH, K_SHOULDER, 0)
-    ADD(W - bw - pad, ly,          bw, bh, RETRO_DEVICE_ID_JOYPAD_R,  "R1", G_RSH, K_SHOULDER, 0)
-    ADD(W - bw - pad, ly + bh + 4, bw, bh, RETRO_DEVICE_ID_JOYPAD_R2, "R2", G_RSH, K_SHOULDER, 0)
+    ADD(pad,          ly,          bw, bh, RETRO_DEVICE_ID_JOYPAD_L,  "L1", G_L1, K_SHOULDER, 0)
+    ADD(pad,          ly + bh + 4, bw, bh, RETRO_DEVICE_ID_JOYPAD_L2, "L2", G_L2, K_SHOULDER, 0)
+    ADD(W - bw - pad, ly,          bw, bh, RETRO_DEVICE_ID_JOYPAD_R,  "R1", G_R1, K_SHOULDER, 0)
+    ADD(W - bw - pad, ly + bh + 4, bw, bh, RETRO_DEVICE_ID_JOYPAD_R2, "R2", G_R2, K_SHOULDER, 0)
 
     int pw = base * 9 / 10;
     int gap = 6;
     int sw = base * 3 / 2, sh = base * 2 / 3;
     int by = H - sh - pad;
-    ADD(W / 2 - pw / 2 - gap - sw, by, sw, sh, RETRO_DEVICE_ID_JOYPAD_SELECT, "SELECT", G_SYS, K_SYS, 0)
-    ADD(W / 2 + pw / 2 + gap,      by, sw, sh, RETRO_DEVICE_ID_JOYPAD_START,  "START",  G_SYS, K_SYS, 0)
+    ADD(W / 2 - pw / 2 - gap - sw, by, sw, sh, RETRO_DEVICE_ID_JOYPAD_SELECT, "SELECT", G_SELECT, K_SYS, 0)
+    ADD(W / 2 + pw / 2 + gap,      by, sw, sh, RETRO_DEVICE_ID_JOYPAD_START,  "START",  G_START, K_SYS, 0)
     #undef ADD
 }
 
@@ -599,8 +603,8 @@ bool EmuWidget::hitUtility(const QPoint& pos) {
 }
 
 // ---------- editor posisi tombol layar ----------
-QRect EmuWidget::editDoneRect() const  { return QRect(width() / 2 - 130, 6, 124, 42); }
-QRect EmuWidget::editResetRect() const { return QRect(width() / 2 + 6, 6, 124, 42); }
+QRect EmuWidget::editDoneRect() const  { return QRect(width() / 2 - 130, height() / 2 - 21, 124, 42); }
+QRect EmuWidget::editResetRect() const { return QRect(width() / 2 + 6, height() / 2 - 21, 124, 42); }
 
 void EmuWidget::beginEdit() {
     m_menuOpen = false; m_editing = true; m_dragGrp = -1;
@@ -713,7 +717,7 @@ void EmuWidget::paintEvent(QPaintEvent*) {
             p.setPen(QPen(g == m_dragGrp ? QColor(255, 220, 60) : QColor(255, 255, 255, 200), 1.5, Qt::DashLine));
             p.setBrush(g == m_dragGrp ? QBrush(QColor(255, 220, 60, 40)) : QBrush(Qt::NoBrush));
             p.drawRoundedRect(gr, 8, 8);
-            if (g != G_MENU && g != G_PAD) {
+            if (g == G_DPAD || g == G_ACTION) {
                 p.setFont(pxFont(12, true));
                 p.setPen(QColor(255, 235, 140));
                 p.drawText(gr.adjusted(6, 4, 0, 0), Qt::AlignLeft | Qt::AlignTop, GROUPNAME[g]);
@@ -728,9 +732,19 @@ void EmuWidget::paintEvent(QPaintEvent*) {
         p.setBrush(QColor(120, 70, 40, 235));
         p.drawRoundedRect(editResetRect(), 10, 10);
         p.setPen(Qt::white); p.drawText(editResetRect(), Qt::AlignCenter, "Reset");
-        p.setFont(pxFont(15, false));
-        p.setPen(QColor(255, 255, 255, 230));
-        p.drawText(QRect(0, 52, width(), 22), Qt::AlignCenter, "Seret kelompok tombol ke posisi yang diinginkan");
+        {
+            QFont fi = pxFont(15, false);
+            QFontMetrics im(fi);
+            QString tip = "Seret tombol ke posisi yang diinginkan";
+            int tw = im.width(tip) + 28;
+            QRect tr((width() - tw) / 2, height() / 2 - 21 - 38, tw, 28);
+            p.setFont(fi);
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(0, 0, 0, 190));
+            p.drawRoundedRect(tr, 8, 8);
+            p.setPen(Qt::white);
+            p.drawText(tr, Qt::AlignCenter, tip);
+        }
     }
 
     if (m_menuOpen && !m_items.isEmpty()) {
@@ -784,7 +798,28 @@ void EmuWidget::paintEvent(QPaintEvent*) {
 
 void EmuWidget::applyTouch(const QList<QPoint>& pts) {
     if (!m_showPad) return;
+
+    // D-Pad 8 arah: seluruh kotak D-Pad (termasuk sudutnya) dibagi 8 sektor dari titik tengah.
+    // Sektor diagonal menekan dua arah sekaligus. Tampilan tombol tidak berubah.
+    bool dir[4] = { false, false, false, false };           // kiri, kanan, atas, bawah
+    QRect dr = m_dpadRect.adjusted(-6, -6, 6, 6);
+    QPoint c = m_dpadRect.center();
+    int dead = m_dpadRect.width() / 3 * 3 / 10;              // zona mati kecil di tengah
+    foreach (const QPoint& pt, pts) {
+        if (!dr.contains(pt)) continue;
+        int dx = pt.x() - c.x(), dy = pt.y() - c.y();
+        if (dx * dx + dy * dy < dead * dead) continue;
+        int ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
+        if (ax * 1000 >= ay * 414) dir[dx < 0 ? 0 : 1] = true;   // tan(22.5 derajat) = 0.414
+        if (ay * 1000 >= ax * 414) dir[dy < 0 ? 2 : 3] = true;
+    }
+    Core::get().setButton(RETRO_DEVICE_ID_JOYPAD_LEFT,  dir[0]);
+    Core::get().setButton(RETRO_DEVICE_ID_JOYPAD_RIGHT, dir[1]);
+    Core::get().setButton(RETRO_DEVICE_ID_JOYPAD_UP,    dir[2]);
+    Core::get().setButton(RETRO_DEVICE_ID_JOYPAD_DOWN,  dir[3]);
+
     foreach (const Btn& b, m_btns) {
+        if (b.kind == K_DPAD) continue;                      // sudah ditangani di atas
         bool down = false;
         foreach (const QPoint& pt, pts)
             if (b.r.adjusted(-6, -6, 6, 6).contains(pt)) down = true;
