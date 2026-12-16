@@ -19,6 +19,12 @@ public:
     bool running() const { return m_running; }
     double fps() const { return m_fps; }
     void setVolume(int pct) { m_vol = pct < 0 ? 0 : (pct > 100 ? 100 : pct); }   // 0..100
+    void setRgb32(bool on) {
+        if (m_rgb32 == on) return;
+        m_rgb32 = on;
+        if (!m_frame.isNull() && m_fmt != RETRO_PIXEL_FORMAT_XRGB8888)
+            m_frame = m_frame.convertToFormat(on ? QImage::Format_RGB32 : QImage::Format_RGB16);
+    }
     quint32 frameCount() const { return m_frames; }          // naik tiap frame baru yang digambar core
     // Save/Load state (slot 1..N) -> <saveDir>/<nama game>.stN
     QString statePath(int slot) const;
@@ -35,8 +41,8 @@ public:
     static void pollCb();
     static int16_t inputCb(unsigned port, unsigned dev, unsigned idx, unsigned id);
 private:
-    Core() : m_running(false), m_fmt(RETRO_PIXEL_FORMAT_RGB565), m_fps(60.0), m_dirty(false), m_frames(0), m_absCb(0), m_vol(100) { for(int i=0;i<16;i++) m_pad[i]=0; }
-    bool m_running; int m_fmt; double m_fps; bool m_dirty;
+    Core() : m_running(false), m_fmt(RETRO_PIXEL_FORMAT_RGB565), m_fps(60.0), m_dirty(false), m_rgb32(false), m_frames(0), m_absCb(0), m_vol(100) { for(int i=0;i<16;i++) m_pad[i]=0; }
+    bool m_running; int m_fmt; double m_fps; bool m_dirty; bool m_rgb32;
     quint32 m_frames; QString m_stateName;
     int m_vol; QByteArray m_abuf;
     void (*m_absCb)(bool, unsigned, bool);                  // audio buffer status (agar auto-frameskip aktif)

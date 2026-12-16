@@ -25,6 +25,17 @@ bool retro_serialize(void*, size_t);
 bool retro_unserialize(const void*, size_t);
 }
 
+static quint32* g_lut = 0;                    // RGB565 -> 0xFFRRGGBB (konversi cepat 1 lookup/piksel)
+static void buildLut() {
+    if (g_lut) return;
+    g_lut = new quint32[65536];
+    for (quint32 i = 0; i < 65536; i++) {
+        quint32 r = (i >> 11) & 31, g = (i >> 5) & 63, b = i & 31;
+        r = (r << 3) | (r >> 2); g = (g << 2) | (g >> 4); b = (b << 3) | (b >> 2);
+        g_lut[i] = 0xFF000000u | (r << 16) | (g << 8) | b;
+    }
+}
+
 static void defVar(QMap<QByteArray,QByteArray>& m, const char* k, const char* v) {
     if (!m.contains(QByteArray(k))) m[QByteArray(k)] = QByteArray(v);
 }
@@ -73,6 +84,16 @@ void Core::videoCb(const void* d, unsigned w, unsigned h, size_t pitch) {
             quint32* dst = (quint32*)c.m_frame.scanLine(y);
             const quint32* src = (const quint32*)((const char*)d + y * pitch);
             for (unsigned x = 0; x < w; x++) dst[x] = src[x] | 0xFF000000u;
+        }
+    } else if (c.m_rgb32) {
+        if (c.m_frame.width() != (int)w || c.m_frame.height() != (int)h || c.m_frame.format() != QImage::Format_RGB32)
+            c.m_frame = QImage(w, h, QImage::Format_RGB32);
+        buildLut();
+        const quint32* lut = g_lut;
+        for (unsigned y = 0; y < h; y++) {
+            quint32* dst = (quint32*)c.m_frame.scanLine(y);
+            const quint16* src = (const quint16*)((const char*)d + y * pitch);
+            for (unsigned x = 0; x < w; x++) dst[x] = lut[src[x]];
         }
     } else {
         // Format_RGB16 identik bit-per-bit dengan RETRO_PIXEL_FORMAT_RGB565: nol konversi piksel & hemat 50% RAM!

@@ -137,7 +137,7 @@ void EmuWidget::loadSettings() {
     if (!s.contains("off/" + QString::number(G_START) + "x")) m_off[G_START] = m_off[G_SELECT];
     if (m_skip < 0 || m_skip > 4) m_skip = 0;
     if (m_slot < 1 || m_slot > 5) m_slot = 1;
-    if (m_view < 0 || m_view > 1) m_view = 0;
+    if (m_view < 0 || m_view > 2) m_view = 0;
     if (m_vol < 0) m_vol = 0;
     if (m_vol > 100) m_vol = 100;
     if (m_padSize < 0 || m_padSize > 2) m_padSize = 1;
@@ -162,6 +162,7 @@ void EmuWidget::saveSettings() {
 void EmuWidget::applySettings() {
     Core& c = Core::get();
     c.setVolume(m_vol);
+    c.setRgb32(m_view == 1);
     c.setVar("pcsx_rearmed_psxclock", CLOCKVAL[m_clockIdx]);
     c.setVar("pcsx_rearmed_gpu_unai_lighting", m_light ? "enabled" : "disabled");
     c.setVar("pcsx_rearmed_gpu_unai_blending", m_blend ? "enabled" : "disabled");
@@ -544,7 +545,9 @@ QString EmuWidget::itemText(int id) const {
     case MI_SKIP: {
         const char* n[5] = { "Auto", "Mati", "1", "2", "3" };
         return QString("Frameskip: ") + n[m_skip]; }
-    case MI_VIEW:   return QString("Tampilan: ") + (m_view == 0 ? "Penuh 4:3" : "Asli 1:1 (cepat)");
+    case MI_VIEW: {
+        const char* v[3] = { "4:3 (16-bit)", "4:3 (32-bit)", "1:1" };
+        return QString("Tampilan: ") + v[m_view]; }
     case MI_PADMENU: return "Tombol layar  >";
     case MI_PADON:  return QString("Tombol layar: ") + (m_showPad ? "ON" : "OFF");
     case MI_PADSIZE: {
@@ -636,7 +639,7 @@ void EmuWidget::activate(int id) {
     case MI_PADOP:  m_padOpIdx = (m_padOpIdx + 1) % 4; buildPadPixmaps(); break;
     case MI_VOL:    m_vol += 10; if (m_vol > 100) m_vol = 0; break;
     case MI_CLOCK:  m_clockIdx = (m_clockIdx + 1) % 4; break;
-    case MI_VIEW:   m_view = 1 - m_view; m_needClear = true; break;
+    case MI_VIEW:   m_view = (m_view + 1) % 3; m_needClear = true; break;
     case MI_LIGHT:  m_light = !m_light; break;
     case MI_BLEND:  m_blend = !m_blend; break;
     case MI_FASTGPU: m_fastGpu = !m_fastGpu; break;
@@ -732,8 +735,8 @@ void EmuWidget::editRelease() {
 
 QRect EmuWidget::targetRect(const QImage& f) const {
     QSize sz = f.size();
-    if (m_view == 0 || sz.width() > width() || sz.height() > height())
-        sz.scale(size(), Qt::KeepAspectRatio);              // penuh 4:3
+    if (m_view != 2 || sz.width() > width() || sz.height() > height())
+        sz.scale(size(), Qt::KeepAspectRatio);              // 4:3 (16-bit atau 32-bit)
     return QRect(QPoint((width() - sz.width()) / 2, (height() - sz.height()) / 2), sz);
 }
 
