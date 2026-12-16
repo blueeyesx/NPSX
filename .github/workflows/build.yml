@@ -350,6 +350,16 @@ jobs:
           qmake -spec symbian-abld NPSX.pro
           if ($LASTEXITCODE -ne 0) { throw "qmake gagal" }
 
+          # SDK Symbian^3 Anna hanya mengenal ARMV5/GCCE/WINSCW. qmake menulis ARMV6 ke BLD.INF
+          # sehingga bldmake gagal "Unsupported platform ARMV6". Hapus ARMV6 dari BLD.INF.
+          Get-ChildItem -Path "C:\NPSX" -Recurse -Filter bld.inf -File | ForEach-Object {
+            $lines = Get-Content $_.FullName
+            $fixed = $lines | ForEach-Object { ($_ -replace '(?i)\bARMV6\b\s*', '').TrimEnd() }
+            Set-Content -Path $_.FullName -Value $fixed -Encoding ASCII
+            Write-Host "=== $($_.FullName) setelah patch ==="
+            Get-Content $_.FullName | Write-Host
+          }
+
           $makeCmd = if (Get-Command mingw32-make.exe -ErrorAction SilentlyContinue) { "mingw32-make" } else { "make" }
           & $makeCmd release-gcce
           if ($LASTEXITCODE -ne 0) { throw "Kompilasi release-gcce gagal" }
