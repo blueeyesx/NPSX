@@ -1,7 +1,8 @@
 # Tambahkan blok ini di Makefile.libretro, tepat SEBELUM baris "# Xbox 360".
-# Target Nokia E6 Symbian Anna: ARM11 ARMv6k + VFPv2, tanpa NEON dan tanpa mmap.
+# Target Nokia E6 Symbian Anna: ARM11 ARMv6k, tanpa NEON dan tanpa mmap.
 # Compiler: Sourcery GCC 4.6.3 (bare-metal, TANPA libc) -> header C library diambil
 # dari Open C milik Symbian SDK (epoc32/include/stdapis).
+# Interpreter dipilih untuk build awal; dynarec memerlukan RChunk executable memory.
 #
 # Build: make -f Makefile.libretro platform=symbian SYMBIAN_SDK=... NPSX_COMPAT=...
 # Hasil : pcsx_rearmed_libretro_symbian.a
@@ -17,9 +18,8 @@ else ifeq ($(platform), symbian)
 	CFLAGS += $(SYMBIAN_EXTRA_INC)
 	CFLAGS += -D__SYMBIAN32__ -D__GCCE__ -D__EPOC32__ -D__MARM__ -D__EABI__ -D__MARM_ARMV5__ -D__MARM_INTERWORK__
 	CFLAGS += -DARM11 -DNO_DYLIB -DHAVE_UNISTD_H
-	CFLAGS += -O3 -march=armv6k -mtune=arm1176jzf-s -mfloat-abi=softfp -mfpu=vfp -marm -mthumb-interwork
-	CFLAGS += -ffast-math -fomit-frame-pointer -fno-strict-aliasing -Wno-format
-	CXXFLAGS += -fno-exceptions -fno-rtti
+	CFLAGS += -march=armv6k -mtune=arm1176jzf-s -mfloat-abi=soft -marm -mthumb-interwork
+	CFLAGS += -fomit-frame-pointer -Wno-format
 	BUILTIN_GPU = unai
 	DYNAREC = 0
 	ARCH = arm
