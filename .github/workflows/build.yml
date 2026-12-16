@@ -42,6 +42,15 @@ jobs:
           path: C:\gcce
           key: gcce-4.6.3-arm-2012.03-win-v1
 
+      - name: Cache PCSX-ReARMed ARM11 static core
+        id: cache-core
+        uses: actions/cache@v4
+        with:
+          path: |
+            core/libpcsx_rearmed_libretro_symbian.a
+            core/include/libretro.h
+          key: pcsx-rearmed-arm11-v1-${{ hashFiles('.git/modules/**/HEAD', 'vendor/pcsx_rearmed/.git', 'vendor/pcsx_rearmed/Makefile.libretro', 'patches/symbian-platform.patch.txt') }}
+
       - name: Download and extract Qt SDK 1.2.1 natively
         if: steps.cache-qtsdk.outputs.cache-hit != 'true'
         run: |
@@ -185,6 +194,7 @@ jobs:
           Remove-Item $archive -Force
 
       - name: Patch upstream Makefile for Nokia E6 ARM11
+        if: steps.cache-core.outputs.cache-hit != 'true'
         run: |
           $ErrorActionPreference = "Stop"
           git -C vendor/pcsx_rearmed submodule update --init --recursive
@@ -215,6 +225,7 @@ jobs:
           '@ | python -
 
       - name: Build PCSX-ReARMed static core for ARM11
+        if: steps.cache-core.outputs.cache-hit != 'true'
         working-directory: vendor/pcsx_rearmed
         run: |
           $ErrorActionPreference = "Stop"
@@ -249,6 +260,10 @@ jobs:
       - name: Build and package NPSX SIS for Nokia E6
         run: |
           $ErrorActionPreference = "Stop"
+          if (-not (Test-Path "core\libpcsx_rearmed_libretro_symbian.a")) {
+            throw "core\libpcsx_rearmed_libretro_symbian.a tidak ditemukan!"
+          }
+
           $sdkDir = "C:\QtSDK\Symbian\SDKs\Symbian3Qt474"
           $gcceBin = (Get-ChildItem -Path "C:\gcce" -Recurse -File -Filter arm-none-symbianelf-gcc.exe | Select-Object -First 1).DirectoryName
           $cppDir = (Get-ChildItem -Path "$sdkDir\epoc32\gcc" -Recurse -File -Filter cpp.exe | Where-Object { $_.FullName -match '\\gcc\\bin\\' } | Select-Object -First 1).DirectoryName
