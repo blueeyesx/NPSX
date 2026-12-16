@@ -12,11 +12,13 @@
 
 // id item menu
 enum {
-    MI_RESUME = 0, MI_SAVE, MI_LOAD, MI_SLOT, MI_SETTINGS, MI_KEYS, MI_EXIT,             // halaman 0
-    MI_VOL, MI_LIGHT, MI_BLEND, MI_FASTGPU, MI_FPS, MI_BOOT, MI_SKIP, MI_CLOCK, MI_VIEW, MI_PADMENU, MI_BACK, // halaman 1
-    MI_KEYRESET,                                                                        // halaman 2
-    MI_PADON, MI_PADSIZE, MI_PADOP, MI_PADEDIT, MI_PADRESET,                            // halaman 3
-    MI_KEY0 = 100                                                                       // 100..113 = aksi tombol
+    MI_RESUME = 0, MI_SAVE, MI_LOAD, MI_SLOT, MI_VIDEO, MI_AUDIO, MI_CONTROLS, MI_EXIT,  // halaman 0: Menu
+    MI_VIEW, MI_CLOCK, MI_SKIP, MI_FASTGPU, MI_FPS, MI_BOOT, MI_LIGHT, MI_BLEND, MI_BACK, // halaman 1: Video
+    MI_VOL,                                                                               // halaman 2: Audio
+    MI_KEYS, MI_PADMENU,                                                                  // halaman 3: Atur tombol
+    MI_KEYRESET,                                                                          // halaman 4: Atur tombol fisik
+    MI_PADON, MI_PADSIZE, MI_PADOP, MI_PADEDIT, MI_PADRESET,                              // halaman 5: Atur tombol layar
+    MI_KEY0 = 100                                                                         // 100..113 = aksi tombol
 };
 
 // jenis & simbol tombol layar
@@ -473,9 +475,11 @@ void EmuWidget::buildPadPixmaps() {
 
 // ---------- menu ----------
 QString EmuWidget::pageTitle() const {
-    if (m_page == 1) return "Pengaturan";
-    if (m_page == 2) return "Atur tombol fisik";
-    if (m_page == 3) return "Tombol layar";
+    if (m_page == 1) return "Video";
+    if (m_page == 2) return "Audio";
+    if (m_page == 3) return "Atur tombol";
+    if (m_page == 4) return "Atur tombol fisik";
+    if (m_page == 5) return "Atur tombol layar";
     return "Menu";
 }
 
@@ -483,18 +487,22 @@ void EmuWidget::layoutMenu() {
     m_items.clear();
     QList<int> ids;
     if (m_page == 0) {
-        ids << MI_RESUME << MI_SAVE << MI_LOAD << MI_SLOT << MI_SETTINGS << MI_KEYS << MI_EXIT;
+        ids << MI_RESUME << MI_SAVE << MI_LOAD << MI_SLOT << MI_VIDEO << MI_AUDIO << MI_CONTROLS << MI_EXIT;
     } else if (m_page == 1) {
-        ids << MI_VOL << MI_LIGHT << MI_BLEND << MI_FASTGPU << MI_FPS << MI_BOOT << MI_SKIP << MI_CLOCK << MI_VIEW << MI_PADMENU << MI_BACK;
+        ids << MI_VIEW << MI_CLOCK << MI_SKIP << MI_FASTGPU << MI_FPS << MI_BOOT << MI_LIGHT << MI_BLEND << MI_BACK;
+    } else if (m_page == 2) {
+        ids << MI_VOL << MI_BACK;
     } else if (m_page == 3) {
-        ids << MI_PADON << MI_PADSIZE << MI_PADOP << MI_PADEDIT << MI_PADRESET << MI_BACK;
-    } else {
+        ids << MI_KEYS << MI_PADMENU << MI_BACK;
+    } else if (m_page == 4) {
         for (int i = 0; i < NACT; ++i) ids << (MI_KEY0 + i);
         ids << MI_KEYRESET << MI_BACK;
+    } else {
+        ids << MI_PADON << MI_PADSIZE << MI_PADOP << MI_PADEDIT << MI_PADRESET << MI_BACK;
     }
     int W = width(), H = height();
     int n = ids.size();
-    int cols = (m_page == 2) ? 2 : 1;
+    int cols = (m_page == 4) ? 2 : 1;
     int rows = (n + cols - 1) / cols;
     int rh = qMin(H / (rows + 2), 46);
     int total = rh * rows;
@@ -518,36 +526,38 @@ QString EmuWidget::itemText(int id) const {
         return QString(ACTS[a].name) + ": " + keysText(ACTS[a].id);
     }
     switch (id) {
-    case MI_RESUME: return "Lanjutkan game";
-    case MI_SAVE:   return QString("Simpan state (slot ") + QString::number(m_slot) + ")";
-    case MI_LOAD:   return QString("Muat state (slot ") + QString::number(m_slot) + ")" +
-                           (QFile::exists(Core::get().statePath(m_slot)) ? "" : " - kosong");
-    case MI_SLOT:   return QString("Slot state: ") + QString::number(m_slot);
-    case MI_SETTINGS: return "Pengaturan  >";
-    case MI_KEYS:   return "Atur tombol fisik  >";
-    case MI_EXIT:   return "Keluar ke daftar game";
-    case MI_VOL:    return QString("Volume: ") + QString::number(m_vol) + "%";
-    case MI_LIGHT:  return QString("Pencahayaan warna: ") + (m_light ? "ON" : "OFF");
-    case MI_BLEND:  return QString("Transparansi (blending): ") + (m_blend ? "ON" : "OFF");
-    case MI_FASTGPU: return QString("Renderer cepat: ") + (m_fastGpu ? "ON" : "OFF");
-    case MI_FPS:    return QString("Tampilkan FPS: ") + (m_showFps ? "ON" : "OFF");
-    case MI_BOOT:   return QString("Logo BIOS*: ") + (m_bootlogo ? "ON" : "OFF");
-    case MI_SKIP: {
-        const char* n[5] = { "Auto", "Mati", "1", "2", "3" };
-        return QString("Frameskip: ") + n[m_skip]; }
-    case MI_CLOCK:  return QString("CPU Clock PSX: ") + QString::number(Core::get().cpuClock()) + "%";
+    case MI_RESUME:   return "Lanjutkan game";
+    case MI_SAVE:     return QString("Simpan state (slot ") + QString::number(m_slot) + ")";
+    case MI_LOAD:     return QString("Muat state (slot ") + QString::number(m_slot) + ")" +
+                             (QFile::exists(Core::get().statePath(m_slot)) ? "" : " - kosong");
+    case MI_SLOT:     return QString("Slot state: ") + QString::number(m_slot);
+    case MI_VIDEO:    return "Video  >";
+    case MI_AUDIO:    return "Audio  >";
+    case MI_CONTROLS: return "Atur tombol  >";
+    case MI_EXIT:     return "Keluar ke daftar game";
     case MI_VIEW: {
         const char* v[3] = { "4:3 (16-bit)", "4:3 (32-bit)", "1:1" };
         return QString("Tampilan: ") + v[m_view]; }
-    case MI_PADMENU: return "Tombol layar  >";
-    case MI_PADON:  return QString("Tombol layar: ") + (m_showPad ? "ON" : "OFF");
+    case MI_CLOCK:    return QString("CPU Clock PSX: ") + QString::number(Core::get().cpuClock()) + "%";
+    case MI_SKIP: {
+        const char* n[5] = { "Auto", "Mati", "1", "2", "3" };
+        return QString("Frameskip: ") + n[m_skip]; }
+    case MI_FASTGPU:  return QString("Render cepat: ") + (m_fastGpu ? "ON" : "OFF");
+    case MI_FPS:      return QString("Tampilkan FPS: ") + (m_showFps ? "ON" : "OFF");
+    case MI_BOOT:     return QString("Logo BIOS*: ") + (m_bootlogo ? "ON" : "OFF");
+    case MI_LIGHT:    return QString("Pencahayaan warna: ") + (m_light ? "ON" : "OFF");
+    case MI_BLEND:    return QString("Transparansi (blending): ") + (m_blend ? "ON" : "OFF");
+    case MI_VOL:      return QString("Volume: ") + QString::number(m_vol) + "%";
+    case MI_KEYS:     return "Atur tombol fisik  >";
+    case MI_PADMENU:  return "Atur tombol layar  >";
+    case MI_PADON:    return QString("Tombol layar: ") + (m_showPad ? "ON" : "OFF");
     case MI_PADSIZE: {
         const char* n[3] = { "Kecil", "Sedang", "Besar" };
         return QString("Ukuran tombol: ") + n[m_padSize]; }
-    case MI_PADOP:  return QString("Transparansi tombol: ") + QString::number((int)(PADOP[m_padOpIdx] * 100 + 0.5)) + "%";
-    case MI_PADEDIT: return "Atur posisi tombol  >";
+    case MI_PADOP:    return QString("Transparansi tombol: ") + QString::number((int)(PADOP[m_padOpIdx] * 100 + 0.5)) + "%";
+    case MI_PADEDIT:  return "Atur posisi tombol  >";
     case MI_PADRESET: return "Reset posisi tombol";
-    case MI_BACK:   return "<  Kembali";
+    case MI_BACK:     return "<  Kembali";
     case MI_KEYRESET: return "Kembalikan default";
     }
     return QString();
@@ -581,7 +591,9 @@ void EmuWidget::goPage(int page, int sel) {
 void EmuWidget::backPage() {
     if (m_page == 1) goPage(0, 4);
     else if (m_page == 2) goPage(0, 5);
-    else if (m_page == 3) goPage(1, 9);
+    else if (m_page == 3) goPage(0, 6);
+    else if (m_page == 4) goPage(3, 0);
+    else if (m_page == 5) goPage(3, 1);
 }
 
 void EmuWidget::togglePad() {
@@ -602,7 +614,7 @@ void EmuWidget::activate(int id) {
         update(); return;
     }
     switch (id) {
-    case MI_RESUME: closeMenu(); return;
+    case MI_RESUME:   closeMenu(); return;
     case MI_SAVE:
         m_msg = Core::get().saveState(m_slot) ? QString("State disimpan di slot ") + QString::number(m_slot)
                                               : QString("Gagal menyimpan state");
@@ -611,33 +623,35 @@ void EmuWidget::activate(int id) {
         if (Core::get().loadState(m_slot)) { closeMenu(); }
         else m_msg = QString("Slot ") + QString::number(m_slot) + " kosong / gagal dimuat";
         update(); return;
-    case MI_SLOT:   m_slot = m_slot % 5 + 1; m_msg.clear(); break;
-    case MI_SETTINGS: goPage(1, 0); return;
-    case MI_KEYS:   goPage(2, 0); return;
-    case MI_PADMENU: goPage(3, 0); return;
-    case MI_BACK:   backPage(); return;
+    case MI_SLOT:     m_slot = m_slot % 5 + 1; m_msg.clear(); break;
+    case MI_VIDEO:    goPage(1, 0); return;
+    case MI_AUDIO:    goPage(2, 0); return;
+    case MI_CONTROLS: goPage(3, 0); return;
+    case MI_KEYS:     goPage(4, 0); return;
+    case MI_PADMENU:  goPage(5, 0); return;
+    case MI_BACK:     backPage(); return;
     case MI_KEYRESET:
         defaultKeys(); saveKeys();
         m_msg = "Tombol dikembalikan ke default";
         update(); return;
-    case MI_PADEDIT: beginEdit(); return;
+    case MI_PADEDIT:  beginEdit(); return;
     case MI_PADRESET:
         resetOffsets(); saveSettings();
         m_msg = "Posisi tombol layar direset";
         update(); return;
-    case MI_PADON:  m_showPad = !m_showPad; if (!m_showPad) releaseAll(); break;
-    case MI_PADSIZE: m_padSize = (m_padSize + 1) % 3; layoutButtons(); buildPadPixmaps(); break;
-    case MI_PADOP:  m_padOpIdx = (m_padOpIdx + 1) % 4; break;
-    case MI_VOL:    m_vol += 10; if (m_vol > 100) m_vol = 0; break;
-    case MI_VIEW:   m_view = (m_view + 1) % 3; break;
-    case MI_LIGHT:  m_light = !m_light; break;
-    case MI_BLEND:  m_blend = !m_blend; break;
-    case MI_FASTGPU: m_fastGpu = !m_fastGpu; break;
-    case MI_FPS:    m_showFps = !m_showFps; m_fpsT = 0; m_pmFps = QPixmap(); break;
-    case MI_BOOT:   m_bootlogo = !m_bootlogo; break;
-    case MI_SKIP:   m_skip = (m_skip + 1) % 5; break;
-    case MI_CLOCK:  Core::get().setCpuClock(stepCpuClock(Core::get().cpuClock(), 1)); break;
-    case MI_EXIT:   saveSettings(); stop(); emit exited(); return;
+    case MI_PADON:    m_showPad = !m_showPad; if (!m_showPad) releaseAll(); break;
+    case MI_PADSIZE:  m_padSize = (m_padSize + 1) % 3; layoutButtons(); buildPadPixmaps(); break;
+    case MI_PADOP:    m_padOpIdx = (m_padOpIdx + 1) % 4; break;
+    case MI_VOL:      m_vol += 10; if (m_vol > 100) m_vol = 0; break;
+    case MI_VIEW:     m_view = (m_view + 1) % 3; break;
+    case MI_LIGHT:    m_light = !m_light; break;
+    case MI_BLEND:    m_blend = !m_blend; break;
+    case MI_FASTGPU:  m_fastGpu = !m_fastGpu; break;
+    case MI_FPS:      m_showFps = !m_showFps; m_fpsT = 0; m_pmFps = QPixmap(); break;
+    case MI_BOOT:     m_bootlogo = !m_bootlogo; break;
+    case MI_SKIP:     m_skip = (m_skip + 1) % 5; break;
+    case MI_CLOCK:    Core::get().setCpuClock(stepCpuClock(Core::get().cpuClock(), 1)); break;
+    case MI_EXIT:     saveSettings(); stop(); emit exited(); return;
     }
     applySettings();
     saveSettings();
@@ -678,7 +692,7 @@ void EmuWidget::endEdit() {
     m_editing = false; m_dragGrp = -1;
     saveSettings();
     m_menuOpen = true;
-    goPage(3, 3);
+    goPage(5, 3);
 }
 
 void EmuWidget::clampGroup(int g) {
@@ -857,8 +871,8 @@ void EmuWidget::paintEvent(QPaintEvent*) {
         if (!isMsg) {
             if (m_waitAct >= 0) note = QString("Tekan tombol untuk ") + ACTS[m_waitAct].name + " (ketuk layar = batal)";
             else if (m_page == 1) note = "*berlaku saat game dimuat ulang";
-            else if (m_page == 2) note = "Pilih aksi, lalu tekan tombol fisik";
-            else if (m_page == 3) note = "Tombol layar: ketuk untuk mengubah";
+            else if (m_page == 4) note = "Pilih aksi, lalu tekan tombol fisik";
+            else if (m_page == 5) note = "Tombol layar: ketuk untuk mengubah";
         }
         if (!note.isEmpty()) {
             QFont fn = pxFont(17, isMsg);
@@ -971,7 +985,7 @@ void EmuWidget::navStep(int k) {
     if (k == Qt::Key_Up)        m_sel = (m_sel + n - 1) % n;
     else if (k == Qt::Key_Down) m_sel = (m_sel + 1) % n;
     else if (k == Qt::Key_Left || k == Qt::Key_Right) {
-        if (m_page == 2) {
+        if (m_page == 4) {
             int rows = (n + 1) / 2;
             m_sel = (m_sel + rows) % (rows * 2);
             if (m_sel >= n) m_sel = n - 1;
@@ -993,7 +1007,7 @@ void EmuWidget::navTick() {
     }
     bool horiz = (m_navKey == Qt::Key_Left || m_navKey == Qt::Key_Right);
     int id = (m_sel >= 0 && m_sel < n) ? m_items[m_sel].id : -1;
-    if (horiz && !(m_page != 2 && (id == MI_VOL || id == MI_CLOCK))) { m_navT.stop(); m_navKey = 0; return; }
+    if (horiz && !(m_page != 4 && (id == MI_VOL || id == MI_CLOCK))) { m_navT.stop(); m_navKey = 0; return; }
     m_navT.setInterval(55);
     navStep(m_navKey);
 }
