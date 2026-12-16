@@ -1,20 +1,24 @@
 # Tambahkan blok ini di Makefile.libretro, tepat SEBELUM baris "# Xbox 360".
-# Target Nokia E6 Symbian Anna: ARM11 ARMv6k + VFP, tanpa NEON dan tanpa mmap.
+# Target Nokia E6 Symbian Anna: ARM11 ARMv6k, tanpa NEON dan tanpa mmap.
+# Compiler: Sourcery GCC 4.6.3 (bare-metal, TANPA libc) -> header C library diambil
+# dari Open C milik Symbian SDK (epoc32/include/stdapis).
 # Interpreter dipilih untuk build awal; dynarec memerlukan RChunk executable memory.
 #
-# Build: make -f Makefile.libretro platform=symbian -j4
+# Build: make -f Makefile.libretro platform=symbian SYMBIAN_SDK=... NPSX_COMPAT=...
 # Hasil : pcsx_rearmed_libretro_symbian.a
 
 else ifeq ($(platform), symbian)
 	TARGET := $(TARGET_NAME)_libretro_symbian.a
-	CC = arm-none-symbianelf-gcc
-	CXX = arm-none-symbianelf-g++
-	AR = arm-none-symbianelf-ar
-	CFLAGS += -DARM11 -D__SYMBIAN32__ -DNO_DYLIB -DHAVE_UNISTD_H
-	CFLAGS += -DGPU_UNAI_USE_FLOATMATH
-	CFLAGS += -march=armv6k -mtune=arm1176jzf-s -mfloat-abi=softfp -mfpu=vfp -marm
+	SYMBIAN_SDK ?= C:/QtSDK/Symbian/SDKs/Symbian3Qt474
+	NPSX_COMPAT ?= $(CURDIR)/../../patches/compat
+	CFLAGS += -I$(NPSX_COMPAT)
+	CFLAGS += -isystem $(SYMBIAN_SDK)/epoc32/include/stdapis
+	CFLAGS += -isystem $(SYMBIAN_SDK)/epoc32/include
+	CFLAGS += -include $(SYMBIAN_SDK)/epoc32/include/gcce/gcce.h
+	CFLAGS += -D__SYMBIAN32__ -D__GCCE__ -D__EPOC32__ -D__MARM__ -D__EABI__ -D__MARM_ARMV5__ -D__MARM_INTERWORK__
+	CFLAGS += -DARM11 -DNO_DYLIB -DHAVE_UNISTD_H
+	CFLAGS += -march=armv6k -mtune=arm1176jzf-s -mfloat-abi=soft -marm -mthumb-interwork
 	CFLAGS += -fomit-frame-pointer -Wno-format
-	# arm-mem tidak ada di upstream notaz/pcsx_rearmed (hanya di devbuild libretro); pakai memcpy/memset libc
 	BUILTIN_GPU = unai
 	DYNAREC = 0
 	ARCH = arm
