@@ -12,7 +12,10 @@ symbian {
     TARGET.EPOCSTACKSIZE = 0x14000
     DEFINES += SYMBIAN_BUILD
     # Static lib core hasil build patch symbian-platform
-    LIBS += -L$$PWD/core -lpcsx_rearmed_libretro_symbian
+    # Core adalah static library (.a). Symbian menganggap -lNAMA sebagai import library (.dso),
+    # jadi tautkan lewat STATICLIBRARY (file .lib disalin ke epoc32/release/armv5/urel oleh CI).
+    MMP_RULES += "STATICLIBRARY pcsx_rearmed_libretro_symbian.lib"
+    LIBS += -llibc -llibm
     INCLUDEPATH += $$PWD/core/include   # salin deps/libretro-common/include/libretro.h
     ICON = icon.svg
     DEPLOYMENT.display_name = NPSX
