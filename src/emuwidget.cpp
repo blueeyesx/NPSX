@@ -220,9 +220,9 @@ bool EmuWidget::start(const QString& path) {
     bool ok = Core::get().load(path, "E:/PS1/bios", "E:/PS1/saves");   // taruh scph*.bin di E:\PS1\bios
     if (!ok) return false;
     m_clock.start();
-    m_next = 0;
+    m_next = 0;                                   // dalam mikrodetik
     m_lastFc = Core::get().frameCount();
-    m_t.start(5);
+    m_t.start(1);
     setFocus();
     layoutButtons(); buildPadPixmaps(); layoutMenu();
     return true;
@@ -239,14 +239,18 @@ void EmuWidget::releaseAll() {
     for (unsigned id = 0; id < 16; ++id) Core::get().setButton(id, false);
 }
 
-void EmuWidget::frame() {              // pacing sederhana: jalankan frame saat waktunya
-    qint64 now = m_clock.elapsed();
-    if (now < m_next) return;
-    Core::get().runFrame();
-    m_next += (qint64)(1000.0 / Core::get().fps());
-    if (now - m_next > 100) m_next = now;     // jangan mengejar ketertinggalan
-    quint32 fc = Core::get().frameCount();    // gambar ulang hanya jika ada frame baru (hemat CPU)
-    if (fc != m_lastFc) { m_lastFc = fc; update(); }
+void EmuWidget::frame() {              // pacing: jalankan frame saat waktunya, tidur sampai frame berikutnya
+    qint64 now = (qint64)m_clock.elapsed() * 1000;
+    if (now >= m_next) {
+        Core::get().runFrame();
+        m_next += (qint64)(1000000.0 / Core::get().fps());   // presisi mikrodetik (bukan 16ms terpotong)
+        if (now - m_next > 100000) m_next = now;             // jangan mengejar ketertinggalan
+        quint32 fc = Core::get().frameCount();               // gambar ulang hanya jika ada frame baru
+        if (fc != m_lastFc) { m_lastFc = fc; update(); }
+        now = (qint64)m_clock.elapsed() * 1000;
+    }
+    int wait = (int)((m_next - now) / 1000);
+    m_t.setInterval(wait < 1 ? 1 : (wait > 20 ? 20 : wait));  // bangun tepat waktu, bukan polling 5ms
 }
 
 // ---------- posisi tombol layar ----------
@@ -420,6 +424,16 @@ void EmuWidget::buildPadPixmaps() {
         drawDpadBase(pb, QRect(QPoint(0, 0), m_dpadRect.size()));
     }
     m_dpadBase = base;
+    // PAD & MENU: digambar sekali, tidak lagi per frame
+    QRect pr = padBtnRect(), mr = menuBtnRect();
+    m_pmPad = QPixmap(pr.size());  m_pmPad.fill(Qt::transparent);
+    m_pmMenu = QPixmap(mr.size()); m_pmMenu.fill(Qt::transparent);
+    {
+        QPainter pp(&m_pmPad);  pp.setRenderHint(QPainter::Antialiasing, true);
+        drawPill(pp, QRect(QPoint(0, 0), pr.size()), "PAD", 14);
+        QPainter pm(&m_pmMenu); pm.setRenderHint(QPainter::Antialiasing, true);
+        drawPill(pm, QRect(QPoint(0, 0), mr.size()), "MENU", 15);
+    }
 }
 
 // ---------- menu ----------
@@ -512,8 +526,8 @@ void EmuWidget::closeMenu() {
     m_menuOpen = false; m_msg.clear(); m_waitAct = -1;
     m_navT.stop(); m_navKey = 0;
     saveSettings();
-    m_next = m_clock.elapsed();
-    m_t.start(5);
+    m_next = (qint64)m_clock.elapsed() * 1000;
+    m_t.start(1);
     update();
 }
 
@@ -707,10 +721,9 @@ void EmuWidget::paintEvent(QPaintEvent*) {
     }
 
     // Tombol [PAD] (tengah bawah) dan [MENU] (kanan) selalu terlihat
-    p.setRenderHint(QPainter::Antialiasing, true);
     p.setOpacity(op);                                     // PAD & MENU ikut pengaturan transparansi
-    drawPill(p, padBtnRect(), "PAD", 14);
-    drawPill(p, menuBtnRect(), "MENU", 15);
+    if (!m_pmPad.isNull())  p.drawPixmap(padBtnRect().topLeft(),  m_pmPad);     // pixmap hasil cache
+    if (!m_pmMenu.isNull()) p.drawPixmap(menuBtnRect().topLeft(), m_pmMenu);
     p.setOpacity(1.0);
 
     if (m_editing) {                                      // lapisan editor posisi

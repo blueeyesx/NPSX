@@ -25,17 +25,6 @@ bool retro_serialize(void*, size_t);
 bool retro_unserialize(const void*, size_t);
 }
 
-static quint32* g_lut = 0;                    // RGB565 -> 0xFFRRGGBB (konversi cepat 1 lookup/piksel)
-static void buildLut() {
-    if (g_lut) return;
-    g_lut = new quint32[65536];
-    for (quint32 i = 0; i < 65536; i++) {
-        quint32 r = (i >> 11) & 31, g = (i >> 5) & 63, b = i & 31;
-        r = (r << 3) | (r >> 2); g = (g << 2) | (g >> 4); b = (b << 3) | (b >> 2);
-        g_lut[i] = 0xFF000000u | (r << 16) | (g << 8) | b;
-    }
-}
-
 static void defVar(QMap<QByteArray,QByteArray>& m, const char* k, const char* v) {
     if (!m.contains(QByteArray(k))) m[QByteArray(k)] = QByteArray(v);
 }
@@ -86,12 +75,22 @@ void Core::videoCb(const void* d, unsigned w, unsigned h, size_t pitch) {
             for (unsigned x = 0; x < w; x++) dst[x] = src[x] | 0xFF000000u;
         }
     } else {
-        buildLut();
-        const quint32* lut = g_lut;
-        for (unsigned y = 0; y < h; y++) {
+        for (unsigned y = 0; y < h; y++) {                // aritmetika murni: tanpa tabel 256KB yang membanjiri cache ARM11
             quint32* dst = (quint32*)c.m_frame.scanLine(y);
             const quint16* src = (const quint16*)((const char*)d + y * pitch);
-            for (unsigned x = 0; x < w; x++) dst[x] = lut[src[x]];
+            unsigned x = 0;
+            for (; x + 1 < w; x += 2) {
+                quint32 a = src[x], b = src[x + 1];
+                quint32 xa = ((a & 0xF800) << 8) | ((a & 0x07E0) << 5) | ((a & 0x001F) << 3);
+                quint32 xb = ((b & 0xF800) << 8) | ((b & 0x07E0) << 5) | ((b & 0x001F) << 3);
+                dst[x]     = 0xFF000000u | xa | ((xa >> 5) & 0x070007u) | ((xa >> 6) & 0x000300u);
+                dst[x + 1] = 0xFF000000u | xb | ((xb >> 5) & 0x070007u) | ((xb >> 6) & 0x000300u);
+            }
+            if (x < w) {
+                quint32 a = src[x];
+                quint32 xa = ((a & 0xF800) << 8) | ((a & 0x07E0) << 5) | ((a & 0x001F) << 3);
+                dst[x] = 0xFF000000u | xa | ((xa >> 5) & 0x070007u) | ((xa >> 6) & 0x000300u);
+            }
         }
     }
     c.m_frames++;

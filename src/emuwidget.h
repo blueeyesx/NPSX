@@ -32,6 +32,7 @@ private:
     QList<Btn> m_btns; QList<Item> m_items;
     QList<QPixmap> m_pmIdle, m_pmDown;     // gambar tombol sudah dirender (ringan saat main)
     QPixmap m_dpadBase; QRect m_dpadRect;
+    QPixmap m_pmPad, m_pmMenu;             // pil PAD & MENU hasil cache
     QTimer m_t; QTime m_clock; qint64 m_next;
     QTime m_hit;
     bool m_showPad, m_menuOpen, m_touchSeen;
