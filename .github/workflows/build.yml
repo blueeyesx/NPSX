@@ -44,7 +44,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .wine32/drive_c/QtSDK
-          key: qtsdk-1.2.1-symbian3-wine32-v4
+          key: qtsdk-1.2.1-symbian3-wine32-v5
 
       - name: Cache GCCE
         id: cache-gcce
@@ -192,6 +192,7 @@ jobs:
         run: |
           set -euo pipefail
           git -C NPSX/vendor/pcsx_rearmed submodule update --init --recursive || true
+          ls -la NPSX/vendor/pcsx_rearmed/deps/arm-mem/ || true
           python3 - <<'PY'
           from pathlib import Path
 
@@ -213,7 +214,9 @@ jobs:
               else:
                   source += "\n" + s_rule
 
+          assert "$(OBJDIR)/%.o: %.s" in source, "Gagal menyisipkan aturan kompilasi .s"
           makefile.write_text(source, encoding="utf-8")
+          print("Aturan kompilasi .s berhasil diterapkan ke Makefile.libretro")
           PY
 
       - name: Build PCSX-ReARMed static core for ARM11
