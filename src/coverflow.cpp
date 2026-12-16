@@ -78,7 +78,7 @@ void CoverFlow::paintEvent(QPaintEvent*) {
         qreal absOff = fabs(off);
 
         // Skala mengecil tipis agar kartu samping menumpuk rapat di belakang
-        qreal scale = qMax((qreal)0.72, 1.0 - 0.06 * absOff);
+        qreal scale = qMax((qreal)0.72, (qreal)(1.0 - 0.06 * absOff));
         qreal w = cs * scale;
         qreal h = cs * scale;
 
@@ -88,7 +88,7 @@ void CoverFlow::paintEvent(QPaintEvent*) {
         QRectF r(x - w / 2.0, cy - h / 2.0, w, h);
 
         // Kartu di belakang sedikit lebih gelap agar sampul aktif menonjol
-        p.setOpacity(qMax((qreal)0.35, 1.0 - 0.16 * absOff));
+        p.setOpacity(qMax((qreal)0.35, (qreal)(1.0 - 0.16 * absOff)));
 
         if (!m_games[i].cover.isNull()) {
             p.drawPixmap(r, m_games[i].cover, QRectF(m_games[i].cover.rect()));
@@ -105,7 +105,7 @@ void CoverFlow::paintEvent(QPaintEvent*) {
         if (absOff <= 1.5) {
             qreal refH = h * 0.18;
             QRectF rr(r.left(), r.bottom() + 2, r.width(), refH);
-            p.setOpacity(qMax((qreal)0.06, 0.22 - 0.08 * absOff));
+            p.setOpacity(qMax((qreal)0.06, (qreal)(0.22 - 0.08 * absOff)));
             if (!m_games[i].cover.isNull()) {
                 int srcH = m_games[i].cover.height();
                 int stripH = qMax(1, (int)(srcH * 0.18));
@@ -157,10 +157,10 @@ void CoverFlow::keyPressEvent(QKeyEvent* e) {
     int n = m_games.size();
     switch (e->key()) {
     case Qt::Key_Left:
-        if (n) m_target = qMax((qreal)0, floor(m_target + 0.5) - 1);
+        if (n) m_target = qMax((qreal)0, (qreal)(floor(m_target + 0.5) - 1));
         break;
     case Qt::Key_Right:
-        if (n) m_target = qMin((qreal)n - 1, floor(m_target + 0.5) + 1);
+        if (n) m_target = qMin((qreal)n - 1, (qreal)(floor(m_target + 0.5) + 1));
         break;
     case Qt::Key_Return:
     case Qt::Key_Enter:
@@ -188,7 +188,7 @@ void CoverFlow::mousePressEvent(QMouseEvent* e) {
         s_scrub = true;
         int trackW = 160;
         qreal ratio = (qreal)(e->pos().x() - (width() - trackW) / 2) / (qreal)trackW;
-        m_pos = m_target = qBound((qreal)0, ratio * (m_games.size() - 1), (qreal)m_games.size() - 1);
+        m_pos = m_target = qBound((qreal)0, (qreal)(ratio * (m_games.size() - 1)), (qreal)m_games.size() - 1);
         update();
     }
 }
@@ -197,7 +197,7 @@ void CoverFlow::mouseMoveEvent(QMouseEvent* e) {
     if (s_scrub && !m_games.isEmpty()) {
         int trackW = 160;
         qreal ratio = (qreal)(e->pos().x() - (width() - trackW) / 2) / (qreal)trackW;
-        m_pos = m_target = qBound((qreal)0, ratio * (m_games.size() - 1), (qreal)m_games.size() - 1);
+        m_pos = m_target = qBound((qreal)0, (qreal)(ratio * (m_games.size() - 1)), (qreal)m_games.size() - 1);
         update();
         return;
     }
@@ -205,7 +205,7 @@ void CoverFlow::mouseMoveEvent(QMouseEvent* e) {
     int dx = e->pos().x() - m_press.x();
     if (abs(dx) > 12) m_drag = true;
     if (m_drag && !m_games.isEmpty()) {
-        m_pos = m_target = qBound((qreal)0, m_pressPos - dx / (coverSize() * 0.35), (qreal)m_games.size() - 1);
+        m_pos = m_target = qBound((qreal)0, (qreal)(m_pressPos - dx / (coverSize() * 0.35)), (qreal)m_games.size() - 1);
         update();
     }
 }
@@ -214,7 +214,7 @@ void CoverFlow::mouseReleaseEvent(QMouseEvent* e) {
     if (s_scrub) {
         s_scrub = false;
         if (!m_games.isEmpty())
-            m_target = qBound((qreal)0, floor(m_target + 0.5), (qreal)m_games.size() - 1);
+            m_target = qBound((qreal)0, (qreal)floor(m_target + 0.5), (qreal)m_games.size() - 1);
         update();
         return;
     }
@@ -226,7 +226,7 @@ void CoverFlow::mouseReleaseEvent(QMouseEvent* e) {
     }
     if (m_games.isEmpty()) return;
     if (m_drag) {
-        m_target = qBound((qreal)0, floor(m_target + 0.5), (qreal)m_games.size() - 1);
+        m_target = qBound((qreal)0, (qreal)floor(m_target + 0.5), (qreal)m_games.size() - 1);
         return;
     }
     int cur = (int)floor(m_target + 0.5);
