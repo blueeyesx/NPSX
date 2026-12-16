@@ -53,6 +53,7 @@ void CoverFlow::paintEvent(QPaintEvent*) {
     }
 
     int idx = qBound(0, (int)floor(m_target + 0.5), m_games.size() - 1);
+    int centerIdx = qBound(0, (int)floor(m_pos + 0.5), m_games.size() - 1);
 
     // Header 2 baris: disembunyikan sementara saat jari menggeser bilah alfabet bawah
     if (!s_scrub) {
@@ -68,34 +69,38 @@ void CoverFlow::paintEvent(QPaintEvent*) {
                    QFontMetrics(f2).elidedText(m_games[idx].title, Qt::ElideRight, width() - 32));
     }
 
-    // Ukuran sampul 320x320 px pada layar 640x480 Nokia E6
+    // Ukuran sampul utama tetap 320x320 px pada layar 640x480 Nokia E6
     int cs = qMin((int)(height() * 0.67), (int)(width() * 0.50));
     int cx = width() / 2;
     int cy = height() * 54 / 100;
 
     // Gambar dari kartu terjauh (kiri & kanan) menuju kartu tengah
-    int lo = qMax(0, idx - 4), hi = qMin(m_games.size() - 1, idx + 4);
+    int lo = qMax(0, centerIdx - 3), hi = qMin(m_games.size() - 1, centerIdx + 3);
     QList<int> order;
-    for (int i = lo; i < idx; i++) order << i;
-    for (int i = hi; i > idx; i--) order << i;
-    order << idx;
+    for (int i = lo; i < centerIdx; i++) order << i;
+    for (int i = hi; i > centerIdx; i--) order << i;
+    order << centerIdx;
 
     foreach (int i, order) {
         qreal off = i - m_pos;
         qreal absOff = fabs(off);
 
-        // Skala mengecil tipis agar kartu samping menumpuk rapat di belakang
-        qreal scale = qMax((qreal)0.72, (qreal)(1.0 - 0.06 * absOff));
+        // Kecerahan memudar bertahap (1.00 -> 0.64 -> 0.28) dan hilang sebelum menyentuh tepi layar
+        qreal op = qMax((qreal)0.0, (qreal)(1.0 - 0.36 * absOff));
+        if (op <= 0.01) continue;
+
+        // Skala menyusut bertingkat (1.00 -> 0.74 -> 0.63) agar sampul belakang tampak mundur
+        qreal scale = 0.34 + 0.66 / (1.0 + 0.65 * absOff);
         qreal w = cs * scale;
         qreal h = cs * scale;
 
-        // Jarak tumpukan horizontal rapat seperti kartu di Nokia Music Player
-        qreal step = cs * 0.17;
-        qreal x = cx + off * step;
+        // Jarak antar sampul lebih lega (~113 px untuk kartu ke-1, ~199 px untuk kartu ke-2)
+        qreal sign = (off < 0) ? -1.0 : 1.0;
+        qreal dx = cs * (0.41 * absOff) / (1.0 + 0.16 * absOff);
+        qreal x = cx + sign * dx;
         QRectF r(x - w / 2.0, cy - h / 2.0, w, h);
 
-        // Kartu di belakang sedikit lebih gelap agar sampul aktif menonjol
-        p.setOpacity(qMax((qreal)0.35, (qreal)(1.0 - 0.16 * absOff)));
+        p.setOpacity(op);
 
         if (!m_games[i].cover.isNull()) {
             p.drawPixmap(r, m_games[i].cover, QRectF(m_games[i].cover.rect()));
@@ -108,11 +113,11 @@ void CoverFlow::paintEvent(QPaintEvent*) {
             p.drawEllipse(r.center(), w * 0.06, h * 0.06);
         }
 
-        // Optimasi refleksi: hanya render untuk 3 sampul terdepan & balik potongan bawahnya saja
-        if (absOff <= 1.5) {
+        // Refleksi bawah bertingkat untuk sampul tengah & 2 sampul samping terdekat
+        if (absOff <= 2.3) {
             qreal refH = h * 0.18;
             QRectF rr(r.left(), r.bottom() + 2, r.width(), refH);
-            p.setOpacity(qMax((qreal)0.06, (qreal)(0.22 - 0.08 * absOff)));
+            p.setOpacity(qMax((qreal)0.04, (qreal)(0.24 - 0.08 * absOff)));
             if (!m_games[i].cover.isNull()) {
                 int srcH = m_games[i].cover.height();
                 int stripH = qMax(1, (int)(srcH * 0.18));
@@ -212,7 +217,8 @@ void CoverFlow::mouseMoveEvent(QMouseEvent* e) {
     int dx = e->pos().x() - m_press.x();
     if (abs(dx) > 12) m_drag = true;
     if (m_drag && !m_games.isEmpty()) {
-        m_pos = m_target = qBound((qreal)0, (qreal)(m_pressPos - dx / (coverSize() * 0.35)), (qreal)m_games.size() - 1);
+        int cs = qMin((int)(height() * 0.67), (int)(width() * 0.50));
+        m_pos = m_target = qBound((qreal)0, (qreal)(m_pressPos - dx / (cs * 0.41)), (qreal)m_games.size() - 1);
         update();
     }
 }
