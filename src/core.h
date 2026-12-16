@@ -32,6 +32,8 @@ public:
         if (!m_frame.isNull() && m_fmt != RETRO_PIXEL_FORMAT_XRGB8888)
             m_frame = m_frame.convertToFormat(on ? QImage::Format_RGB16 : QImage::Format_RGB32);
     }
+    // mode mentah: frame diberikan apa adanya (RGB32, resolusi asli PSX) agar bisa difilter
+    void setRaw(bool on) { m_raw = on; }
     quint32 frameCount() const { return m_frames; }          // naik tiap frame baru yang digambar core
     // Save/Load state (slot 1..N) -> <saveDir>/<nama game>.stN
     QString statePath(int slot) const;
@@ -48,8 +50,8 @@ public:
     static void pollCb();
     static int16_t inputCb(unsigned port, unsigned dev, unsigned idx, unsigned id);
 private:
-    Core() : m_running(false), m_fmt(RETRO_PIXEL_FORMAT_RGB565), m_fps(60.0), m_dirty(false), m_rgb16(true), m_frames(0), m_absCb(0), m_vol(100), m_cpuClk(50) { for(int i=0;i<16;i++) m_pad[i]=0; }
-    bool m_running; int m_fmt; double m_fps; bool m_dirty; bool m_rgb16;
+    Core() : m_running(false), m_fmt(RETRO_PIXEL_FORMAT_RGB565), m_fps(60.0), m_dirty(false), m_rgb16(true), m_raw(false), m_frames(0), m_absCb(0), m_vol(100), m_cpuClk(50) { for(int i=0;i<16;i++) m_pad[i]=0; }
+    bool m_running; int m_fmt; double m_fps; bool m_dirty; bool m_rgb16; bool m_raw;
     quint32 m_frames; QString m_stateName;
     int m_vol; int m_cpuClk; QByteArray m_abuf;
     void (*m_absCb)(bool, unsigned, bool);                  // audio buffer status (agar auto-frameskip aktif)

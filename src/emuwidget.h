@@ -43,6 +43,8 @@ private:
     QMap<int, unsigned> m_keymap;   // kode tombol fisik -> id joypad
     // Setelan (disimpan lewat QSettings)
     bool m_light, m_blend, m_fastGpu, m_showFps, m_bootlogo; int m_skip, m_slot, m_view, m_vol;
+    int m_filter;                   // filter video (FLT_*)
+    QImage m_fimg; quint32 m_fimgFc; int m_fimgEff; QSize m_fimgSrc, m_fimgTgt;   // cache hasil filter
     int m_padSize, m_padOpIdx;      // ukuran & transparansi tombol layar
     QPoint m_off[G_COUNT];          // pergeseran tiap kelompok tombol layar
     // Editor posisi
@@ -64,6 +66,8 @@ private:
     QString itemText(int id) const; QString pageTitle() const;
     void togglePad(); void navStep(int key);
     QRect targetRect(const QImage& f) const;
+    const QImage* filtered(const QImage& f, const QSize& tsz, bool& smooth);
+    void stepFilter(int dir);
     // editor posisi tombol
     void beginEdit(); void endEdit(); void clampGroup(int g);
     QRect editDoneRect() const; QRect editResetRect() const;

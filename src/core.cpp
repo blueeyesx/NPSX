@@ -66,7 +66,7 @@ bool Core::envCb(unsigned cmd, void* data) {
 void Core::videoCb(const void* d, unsigned w, unsigned h, size_t pitch) {
     if (!d) return;                                   // frame di-skip oleh core
     Core& c = get();
-    if (c.m_fmt != RETRO_PIXEL_FORMAT_XRGB8888 && c.m_rgb16) {
+    if (c.m_fmt != RETRO_PIXEL_FORMAT_XRGB8888 && c.m_rgb16 && !c.m_raw) {
         // Fast 2x integer scaling (320x240 -> 640x480) agar Qt menggambar 1:1 tanpa stretch-blitter
         const unsigned scale2x = (w <= 320 && h <= 240) ? 2 : 1;
         const unsigned dw = w * scale2x, dh = h * scale2x;
