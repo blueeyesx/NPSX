@@ -124,7 +124,7 @@ void EmuWidget::loadSettings() {
     if (!s.contains("off/" + QString::number(G_START) + "x")) m_off[G_START] = m_off[G_SELECT];
     if (m_skip < 0 || m_skip > 4) m_skip = 0;
     if (m_slot < 1 || m_slot > 5) m_slot = 1;
-    if (m_view < 0 || m_view > 1) m_view = 0;
+    if (m_view < 0 || m_view > 2) m_view = 0;
     if (m_vol < 0) m_vol = 0;
     if (m_vol > 100) m_vol = 100;
     if (m_padSize < 0 || m_padSize > 2) m_padSize = 1;
@@ -147,6 +147,7 @@ void EmuWidget::saveSettings() {
 void EmuWidget::applySettings() {
     Core& c = Core::get();
     c.setVolume(m_vol);
+    c.setRgb16(m_view == 1);
     c.setVar("pcsx_rearmed_gpu_unai_lighting", m_light ? "enabled" : "disabled");
     c.setVar("pcsx_rearmed_gpu_unai_blending", m_blend ? "enabled" : "disabled");
     c.setVar("pcsx_rearmed_gpu_unai_old_renderer", m_fastGpu ? "enabled" : "disabled");
@@ -518,7 +519,9 @@ QString EmuWidget::itemText(int id) const {
     case MI_SKIP: {
         const char* n[5] = { "Auto", "Mati", "1", "2", "3" };
         return QString("Frameskip: ") + n[m_skip]; }
-    case MI_VIEW:   return QString("Tampilan: ") + (m_view == 0 ? "Penuh 4:3" : "Asli 1:1 (cepat)");
+    case MI_VIEW: {
+        const char* v[3] = { "4:3 (32-bit)", "4:3 (16-bit)", "1:1 (asli)" };
+        return QString("Tampilan: ") + v[m_view]; }
     case MI_PADMENU: return "Tombol layar  >";
     case MI_PADON:  return QString("Tombol layar: ") + (m_showPad ? "ON" : "OFF");
     case MI_PADSIZE: {
@@ -561,7 +564,7 @@ void EmuWidget::goPage(int page, int sel) {
 void EmuWidget::backPage() {
     if (m_page == 1) goPage(0, 4);
     else if (m_page == 2) goPage(0, 5);
-    else if (m_page == 3) goPage(1, 6);
+    else if (m_page == 3) goPage(1, 8);
 }
 
 void EmuWidget::togglePad() {
@@ -609,7 +612,7 @@ void EmuWidget::activate(int id) {
     case MI_PADSIZE: m_padSize = (m_padSize + 1) % 3; layoutButtons(); buildPadPixmaps(); break;
     case MI_PADOP:  m_padOpIdx = (m_padOpIdx + 1) % 4; break;
     case MI_VOL:    m_vol += 10; if (m_vol > 100) m_vol = 0; break;
-    case MI_VIEW:   m_view = 1 - m_view; break;
+    case MI_VIEW:   m_view = (m_view + 1) % 3; break;
     case MI_LIGHT:  m_light = !m_light; break;
     case MI_BLEND:  m_blend = !m_blend; break;
     case MI_FASTGPU: m_fastGpu = !m_fastGpu; break;
@@ -704,7 +707,7 @@ void EmuWidget::editRelease() {
 
 QRect EmuWidget::targetRect(const QImage& f) const {
     QSize sz = f.size();
-    if (m_view == 0 || sz.width() > width() || sz.height() > height())
+    if (m_view != 2 || sz.width() > width() || sz.height() > height())
         sz.scale(size(), Qt::KeepAspectRatio);              // penuh 4:3
     return QRect(QPoint((width() - sz.width()) / 2, (height() - sz.height()) / 2), sz);
 }
@@ -724,13 +727,17 @@ void EmuWidget::paintEvent(QPaintEvent*) {
             p.fillRect(0, 0, width(), r.top(), Qt::black);
             p.fillRect(0, r.bottom() + 1, width(), height() - r.bottom() - 1, Qt::black);
         }
-        p.setCompositionMode(QPainter::CompositionMode_Source);
-        p.drawImage(r, f);
-        p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+        if (f.format() == QImage::Format_RGB16) {
+            p.drawImage(r, f);
+        } else {
+            p.setCompositionMode(QPainter::CompositionMode_Source);
+            p.drawImage(r, f);
+            p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+        }
     }
     if (m_editing) p.fillRect(rect(), QColor(0, 0, 0, 110));
 
-    // Batching setOpacity agar tidak mengganti state QPainter 16x per frame
+    // Gambar tombol memakai QPixmap ber-alpha bersih + setOpacity langsung (tanpa kotak gelap)
     const qreal op = m_editing ? 0.9 : PADOP[m_padOpIdx];
     p.setOpacity(op);
     if (m_showPad || m_editing) {

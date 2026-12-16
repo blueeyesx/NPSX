@@ -66,7 +66,23 @@ bool Core::envCb(unsigned cmd, void* data) {
 void Core::videoCb(const void* d, unsigned w, unsigned h, size_t pitch) {
     if (!d) return;                                   // frame di-skip oleh core
     Core& c = get();
-    if (c.m_frame.width() != (int)w || c.m_frame.height() != (int)h)
+    if (c.m_fmt != RETRO_PIXEL_FORMAT_XRGB8888 && c.m_rgb16) {
+        // Jalur opsional 16-bit (RGB565 langsung tanpa konversi piksel)
+        if (c.m_frame.width() != (int)w || c.m_frame.height() != (int)h || c.m_frame.format() != QImage::Format_RGB16)
+            c.m_frame = QImage(w, h, QImage::Format_RGB16);
+        const size_t rowBytes = (size_t)w * 2;
+        if (pitch == rowBytes && (size_t)c.m_frame.bytesPerLine() == rowBytes) {
+            memcpy(c.m_frame.bits(), d, rowBytes * h);
+        } else {
+            const char* src = (const char*)d;
+            for (unsigned y = 0; y < h; y++)
+                memcpy(c.m_frame.scanLine(y), src + y * pitch, rowBytes);
+        }
+        c.m_frames++;
+        return;
+    }
+
+    if (c.m_frame.width() != (int)w || c.m_frame.height() != (int)h || c.m_frame.format() != QImage::Format_RGB32)
         c.m_frame = QImage(w, h, QImage::Format_RGB32);   // RGB32: jalur skala tercepat di Qt
     if (c.m_fmt == RETRO_PIXEL_FORMAT_XRGB8888) {
         for (unsigned y = 0; y < h; y++) {
@@ -144,6 +160,7 @@ bool Core::load(const QString& iso, const QString& sys, const QString& save) {
     Core& c = *this;
     c.m_sys = sys.toLocal8Bit(); c.m_save = save.toLocal8Bit();
     c.m_stateName = QFileInfo(iso).completeBaseName(); c.m_absCb = 0; c.m_frames = 0;
+    c.m_frame = QImage();
     // Nokia E6 Symbian Anna (ARM11 interpreter): optimasi beban CPU & GPU Unai
     c.m_vars["pcsx_rearmed_drc"] = "disabled";
     defVar(c.m_vars, "pcsx_rearmed_psxclock", "50");
