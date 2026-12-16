@@ -11,18 +11,20 @@ symbian {
     TARGET.EPOCHEAPSIZE = 0x400000 0x10000000
     TARGET.EPOCSTACKSIZE = 0x14000
     DEFINES += SYMBIAN_BUILD
+
+    # Optimasi spesifik arsitektur ARM1176JZF-S + hardware VFP Nokia E6
+    QMAKE_CFLAGS_RELEASE += -O3 -march=armv6k -mtune=arm1176jzf-s -mfloat-abi=softfp -mfpu=vfp -ffast-math -fomit-frame-pointer
+    QMAKE_CXXFLAGS_RELEASE += -O3 -march=armv6k -mtune=arm1176jzf-s -mfloat-abi=softfp -mfpu=vfp -ffast-math -fomit-frame-pointer
+
     # Static lib core hasil build patch symbian-platform
-    # Core adalah static library (.a). Symbian menganggap -lNAMA sebagai import library (.dso),
-    # jadi tautkan lewat STATICLIBRARY (file .lib disalin ke epoc32/release/armv5/urel oleh CI).
     MMP_RULES += "STATICLIBRARY pcsx_rearmed_libretro_symbian.lib"
     LIBS += -llibc -llibm
-    INCLUDEPATH += $$PWD/core/include   # salin deps/libretro-common/include/libretro.h
+    INCLUDEPATH += $$PWD/core/include
     ICON = icon.svg
     DEPLOYMENT.display_name = NPSX
     vendorinfo = "%{\"NRetro\"}" ":\"NRetro\""
     npsx_deployment.pkg_prerules += vendorinfo
     DEPLOYMENT += npsx_deployment
-    # Orientasi landscape dikunci di main.cpp
 }
 
 SOURCES += src/main.cpp src/core.cpp src/emuwidget.cpp src/coverflow.cpp src/library.cpp src/unwind_stubs.cpp
