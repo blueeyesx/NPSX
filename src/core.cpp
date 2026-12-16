@@ -25,17 +25,6 @@ bool retro_serialize(void*, size_t);
 bool retro_unserialize(const void*, size_t);
 }
 
-static quint32* g_lut = 0;                    // RGB565 -> 0xFFRRGGBB (konversi cepat 1 lookup/piksel)
-static void buildLut() {
-    if (g_lut) return;
-    g_lut = new quint32[65536];
-    for (quint32 i = 0; i < 65536; i++) {
-        quint32 r = (i >> 11) & 31, g = (i >> 5) & 63, b = i & 31;
-        r = (r << 3) | (r >> 2); g = (g << 2) | (g >> 4); b = (b << 3) | (b >> 2);
-        g_lut[i] = 0xFF000000u | (r << 16) | (g << 8) | b;
-    }
-}
-
 static void defVar(QMap<QByteArray,QByteArray>& m, const char* k, const char* v) {
     if (!m.contains(QByteArray(k))) m[QByteArray(k)] = QByteArray(v);
 }
@@ -77,35 +66,47 @@ bool Core::envCb(unsigned cmd, void* data) {
 void Core::videoCb(const void* d, unsigned w, unsigned h, size_t pitch) {
     if (!d) return;                                   // frame di-skip oleh core
     Core& c = get();
+    if (c.m_frame.width() != (int)w || c.m_frame.height() != (int)h)
+        c.m_frame = QImage(w, h, QImage::Format_RGB32);   // RGB32: jalur skala tercepat di Qt
     if (c.m_fmt == RETRO_PIXEL_FORMAT_XRGB8888) {
-        if (c.m_frame.width() != (int)w || c.m_frame.height() != (int)h || c.m_frame.format() != QImage::Format_RGB32)
-            c.m_frame = QImage(w, h, QImage::Format_RGB32);
         for (unsigned y = 0; y < h; y++) {
             quint32* dst = (quint32*)c.m_frame.scanLine(y);
             const quint32* src = (const quint32*)((const char*)d + y * pitch);
             for (unsigned x = 0; x < w; x++) dst[x] = src[x] | 0xFF000000u;
         }
-    } else if (c.m_rgb32) {
-        if (c.m_frame.width() != (int)w || c.m_frame.height() != (int)h || c.m_frame.format() != QImage::Format_RGB32)
-            c.m_frame = QImage(w, h, QImage::Format_RGB32);
-        buildLut();
-        const quint32* lut = g_lut;
+    } else {
         for (unsigned y = 0; y < h; y++) {
             quint32* dst = (quint32*)c.m_frame.scanLine(y);
             const quint16* src = (const quint16*)((const char*)d + y * pitch);
-            for (unsigned x = 0; x < w; x++) dst[x] = lut[src[x]];
-        }
-    } else {
-        // Format_RGB16 identik bit-per-bit dengan RETRO_PIXEL_FORMAT_RGB565: nol konversi piksel & hemat 50% RAM!
-        if (c.m_frame.width() != (int)w || c.m_frame.height() != (int)h || c.m_frame.format() != QImage::Format_RGB16)
-            c.m_frame = QImage(w, h, QImage::Format_RGB16);
-        const size_t rowBytes = (size_t)w * 2;
-        if (pitch == rowBytes && (size_t)c.m_frame.bytesPerLine() == rowBytes) {
-            memcpy(c.m_frame.bits(), d, rowBytes * h);
-        } else {
-            const char* src = (const char*)d;
-            for (unsigned y = 0; y < h; y++)
-                memcpy(c.m_frame.scanLine(y), src + y * pitch, rowBytes);
+            unsigned x = 0;
+            // Baca 2 piksel sekaligus (32-bit word load) bila alamat sejajar 4-byte agar bus ARM11 lebih ringan
+            if ((((quintptr)src) & 3) == 0) {
+                const quint32* src32 = (const quint32*)src;
+                unsigned pairs = w >> 1;
+                for (unsigned i = 0; i < pairs; i++) {
+                    quint32 pair = src32[i];
+                    quint32 a = pair & 0xFFFFu;
+                    quint32 b = pair >> 16;
+                    quint32 xa = ((a & 0xF800u) << 8) | ((a & 0x07E0u) << 5) | ((a & 0x001Fu) << 3);
+                    quint32 xb = ((b & 0xF800u) << 8) | ((b & 0x07E0u) << 5) | ((b & 0x001Fu) << 3);
+                    dst[x]     = 0xFF000000u | xa | ((xa >> 5) & 0x070007u) | ((xa >> 6) & 0x000300u);
+                    dst[x + 1] = 0xFF000000u | xb | ((xb >> 5) & 0x070007u) | ((xb >> 6) & 0x000300u);
+                    x += 2;
+                }
+            } else {
+                for (; x + 1 < w; x += 2) {
+                    quint32 a = src[x], b = src[x + 1];
+                    quint32 xa = ((a & 0xF800u) << 8) | ((a & 0x07E0u) << 5) | ((a & 0x001Fu) << 3);
+                    quint32 xb = ((b & 0xF800u) << 8) | ((b & 0x07E0u) << 5) | ((b & 0x001Fu) << 3);
+                    dst[x]     = 0xFF000000u | xa | ((xa >> 5) & 0x070007u) | ((xa >> 6) & 0x000300u);
+                    dst[x + 1] = 0xFF000000u | xb | ((xb >> 5) & 0x070007u) | ((xb >> 6) & 0x000300u);
+                }
+            }
+            if (x < w) {
+                quint32 a = src[x];
+                quint32 xa = ((a & 0xF800u) << 8) | ((a & 0x07E0u) << 5) | ((a & 0x001Fu) << 3);
+                dst[x] = 0xFF000000u | xa | ((xa >> 5) & 0x070007u) | ((xa >> 6) & 0x000300u);
+            }
         }
     }
     c.m_frames++;
@@ -143,19 +144,17 @@ bool Core::load(const QString& iso, const QString& sys, const QString& save) {
     Core& c = *this;
     c.m_sys = sys.toLocal8Bit(); c.m_save = save.toLocal8Bit();
     c.m_stateName = QFileInfo(iso).completeBaseName(); c.m_absCb = 0; c.m_frames = 0;
-    // Nokia E6 Symbian Anna (ARM11 interpreter): tuning maksimal CPU & GPU Unai
+    // Nokia E6 Symbian Anna (ARM11 interpreter): optimasi beban CPU & GPU Unai
     c.m_vars["pcsx_rearmed_drc"] = "disabled";
-    c.m_vars["pcsx_rearmed_icache_emulation"] = "disabled";
-    defVar(c.m_vars, "pcsx_rearmed_psxclock", "45");
+    defVar(c.m_vars, "pcsx_rearmed_psxclock", "50");
     defVar(c.m_vars, "pcsx_rearmed_frameskip_type", "auto");
-    defVar(c.m_vars, "pcsx_rearmed_frameskip_threshold", "35");
+    defVar(c.m_vars, "pcsx_rearmed_frameskip_threshold", "33");
     c.m_vars["pcsx_rearmed_spu_reverb"] = "disabled";
     c.m_vars["pcsx_rearmed_spu_interpolation"] = "off";
     c.m_vars["pcsx_rearmed_dithering"] = "disabled";
-    defVar(c.m_vars, "pcsx_rearmed_gpu_unai_old_renderer", "enabled");
+    // Pencahayaan ON + fast_lighting agar warna rumput tetap hijau tetapi ringan di ARM11
     defVar(c.m_vars, "pcsx_rearmed_gpu_unai_lighting", "enabled");
     defVar(c.m_vars, "pcsx_rearmed_gpu_unai_fast_lighting", "enabled");
-    defVar(c.m_vars, "pcsx_rearmed_gpu_unai_lineskip", "enabled");
     defVar(c.m_vars, "pcsx_rearmed_gpu_unai_blending", "disabled");
     defVar(c.m_vars, "pcsx_rearmed_gpu_unai_ilace_force", "disabled");
     defVar(c.m_vars, "pcsx_rearmed_show_bios_bootlogo", "enabled");
@@ -184,7 +183,7 @@ void Core::runFrame() {
         int bs = g_ao->bufferSize();
         int used = bs - g_ao->bytesFree();
         unsigned occ = bs > 0 ? (unsigned)((used * 100) / bs) : 0;
-        m_absCb(true, occ, occ < 35);
+        m_absCb(true, occ, occ < 30);
     }
     retro_run();
 }
