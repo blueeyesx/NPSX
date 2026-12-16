@@ -14,8 +14,7 @@ else ifeq ($(platform), symbian)
 	CFLAGS += -DGPU_UNAI_USE_FLOATMATH
 	CFLAGS += -march=armv6k -mtune=arm1176jzf-s -mfloat-abi=softfp -mfpu=vfp -marm
 	CFLAGS += -fomit-frame-pointer -Wno-format
-	OBJS += deps/arm-mem/memcpymove-v6l.o
-	OBJS += deps/arm-mem/memset-v6l.o
+	# arm-mem tidak ada di upstream notaz/pcsx_rearmed (hanya di devbuild libretro); pakai memcpy/memset libc
 	BUILTIN_GPU = unai
 	DYNAREC = 0
 	ARCH = arm
