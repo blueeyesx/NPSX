@@ -13,7 +13,7 @@
 // id item menu
 enum {
     MI_RESUME = 0, MI_SAVE, MI_LOAD, MI_SLOT, MI_SETTINGS, MI_KEYS, MI_EXIT,             // halaman 0
-    MI_VOL, MI_LIGHT, MI_BLEND, MI_BOOT, MI_SKIP, MI_VIEW, MI_PADMENU, MI_BACK,         // halaman 1
+    MI_VOL, MI_LIGHT, MI_BLEND, MI_FASTGPU, MI_FPS, MI_BOOT, MI_SKIP, MI_VIEW, MI_PADMENU, MI_BACK,         // halaman 1
     MI_KEYRESET,                                                                        // halaman 2
     MI_PADON, MI_PADSIZE, MI_PADOP, MI_PADEDIT, MI_PADRESET,                            // halaman 3
     MI_KEY0 = 100                                                                       // 100..113 = aksi tombol
@@ -89,9 +89,10 @@ static QFont pxFont(int px, bool bold) {
 }
 
 EmuWidget::EmuWidget(QWidget* p) : QWidget(p), m_next(0), m_showPad(true), m_menuOpen(false),
-    m_touchSeen(false), m_sel(0), m_page(0), m_waitAct(-1), m_light(true), m_blend(false),
+    m_touchSeen(false), m_sel(0), m_page(0), m_waitAct(-1), m_light(true), m_blend(false), m_fastGpu(false), m_showFps(false),
     m_bootlogo(true), m_skip(0), m_slot(1), m_view(0), m_vol(100), m_padSize(1), m_padOpIdx(1),
     m_editing(false), m_dragGrp(-1), m_lastFc(0), m_navKey(0) {
+    m_fpsRun = m_fpsDraw = 0; m_fpsT = 0;
     setAttribute(Qt::WA_AcceptTouchEvents);
     setAttribute(Qt::WA_OpaquePaintEvent);
     setFocusPolicy(Qt::StrongFocus);
@@ -105,6 +106,8 @@ void EmuWidget::loadSettings() {
     QSettings s("NRetro", "NPSX");
     m_light    = s.value("light", true).toBool();      // pencahayaan: wajib ON agar warna rumput benar
     m_blend    = s.value("blend", false).toBool();
+    m_showFps  = s.value("showfps", false).toBool();
+    m_fastGpu  = s.value("fastgpu", false).toBool();     // renderer GPU Unai lama: lebih cepat, kurang akurat
     m_bootlogo = s.value("bootlogo", true).toBool();
     m_skip     = s.value("skip", 0).toInt();
     m_showPad  = s.value("pad", true).toBool();
@@ -131,7 +134,7 @@ void EmuWidget::loadSettings() {
 
 void EmuWidget::saveSettings() {
     QSettings s("NRetro", "NPSX");
-    s.setValue("light", m_light); s.setValue("blend", m_blend);
+    s.setValue("light", m_light); s.setValue("blend", m_blend); s.setValue("fastgpu", m_fastGpu); s.setValue("showfps", m_showFps);
     s.setValue("bootlogo", m_bootlogo); s.setValue("skip", m_skip);
     s.setValue("pad", m_showPad); s.setValue("slot", m_slot); s.setValue("view", m_view);
     s.setValue("vol", m_vol); s.setValue("psz", m_padSize); s.setValue("pop", m_padOpIdx);
@@ -147,6 +150,7 @@ void EmuWidget::applySettings() {
     c.setVolume(m_vol);
     c.setVar("pcsx_rearmed_gpu_unai_lighting", m_light ? "enabled" : "disabled");
     c.setVar("pcsx_rearmed_gpu_unai_blending", m_blend ? "enabled" : "disabled");
+    c.setVar("pcsx_rearmed_gpu_unai_old_renderer", m_fastGpu ? "enabled" : "disabled");
     c.setVar("pcsx_rearmed_show_bios_bootlogo", m_bootlogo ? "enabled" : "disabled");
     switch (m_skip) {
     case 0: c.setVar("pcsx_rearmed_frameskip_type", "auto"); break;
@@ -221,6 +225,7 @@ bool EmuWidget::start(const QString& path) {
     if (!ok) return false;
     m_clock.start();
     m_next = 0;                                   // dalam mikrodetik
+    m_fpsT = 0; m_fpsText.clear(); m_pmFps = QPixmap();
     m_lastFc = Core::get().frameCount();
     m_t.start(1);
     setFocus();
@@ -243,11 +248,23 @@ void EmuWidget::frame() {              // pacing: jalankan frame saat waktunya, 
     qint64 now = (qint64)m_clock.elapsed() * 1000;
     if (now >= m_next) {
         Core::get().runFrame();
+        ++m_fpsRun;
         m_next += (qint64)(1000000.0 / Core::get().fps());   // presisi mikrodetik (bukan 16ms terpotong)
         if (now - m_next > 100000) m_next = now;             // jangan mengejar ketertinggalan
         quint32 fc = Core::get().frameCount();               // gambar ulang hanya jika ada frame baru
-        if (fc != m_lastFc) { m_lastFc = fc; update(); }
+        if (fc != m_lastFc) { m_lastFc = fc; ++m_fpsDraw; update(); }
         now = (qint64)m_clock.elapsed() * 1000;
+    }
+    if (m_showFps) {                                       // perbarui angka FPS tiap ~1 detik
+        qint64 ms = now / 1000;
+        if (m_fpsT == 0) { m_fpsT = ms; m_fpsRun = m_fpsDraw = 0; }
+        else if (ms - m_fpsT >= 1000) {
+            double sec = (ms - m_fpsT) / 1000.0;
+            int run = (int)(m_fpsRun / sec + 0.5), drw = (int)(m_fpsDraw / sec + 0.5);
+            m_fpsT = ms; m_fpsRun = m_fpsDraw = 0;
+            QString t = QString("FPS %1  (gambar %2)").arg(run).arg(drw);
+            if (t != m_fpsText) { m_fpsText = t; m_pmFps = QPixmap(); update(); }
+        }
     }
     int wait = (int)((m_next - now) / 1000);
     m_t.setInterval(wait < 1 ? 1 : (wait > 20 ? 20 : wait));  // bangun tepat waktu, bukan polling 5ms
@@ -450,7 +467,7 @@ void EmuWidget::layoutMenu() {
     if (m_page == 0) {
         ids << MI_RESUME << MI_SAVE << MI_LOAD << MI_SLOT << MI_SETTINGS << MI_KEYS << MI_EXIT;
     } else if (m_page == 1) {
-        ids << MI_VOL << MI_LIGHT << MI_BLEND << MI_BOOT << MI_SKIP << MI_VIEW << MI_PADMENU << MI_BACK;
+        ids << MI_VOL << MI_LIGHT << MI_BLEND << MI_FASTGPU << MI_FPS << MI_BOOT << MI_SKIP << MI_VIEW << MI_PADMENU << MI_BACK;
     } else if (m_page == 3) {
         ids << MI_PADON << MI_PADSIZE << MI_PADOP << MI_PADEDIT << MI_PADRESET << MI_BACK;
     } else {
@@ -494,6 +511,8 @@ QString EmuWidget::itemText(int id) const {
     case MI_VOL:    return QString("Volume: ") + QString::number(m_vol) + "%";
     case MI_LIGHT:  return QString("Pencahayaan warna: ") + (m_light ? "ON" : "OFF");
     case MI_BLEND:  return QString("Transparansi (blending): ") + (m_blend ? "ON" : "OFF");
+    case MI_FASTGPU: return QString("Renderer cepat: ") + (m_fastGpu ? "ON" : "OFF");
+    case MI_FPS:    return QString("Tampilkan FPS: ") + (m_showFps ? "ON" : "OFF");
     case MI_BOOT:   return QString("Logo BIOS*: ") + (m_bootlogo ? "ON" : "OFF");
     case MI_SKIP: {
         const char* n[5] = { "Auto", "Mati", "1", "2", "3" };
@@ -527,6 +546,7 @@ void EmuWidget::closeMenu() {
     m_navT.stop(); m_navKey = 0;
     saveSettings();
     m_next = (qint64)m_clock.elapsed() * 1000;
+    m_fpsT = 0;
     m_t.start(1);
     update();
 }
@@ -591,6 +611,8 @@ void EmuWidget::activate(int id) {
     case MI_VIEW:   m_view = 1 - m_view; break;
     case MI_LIGHT:  m_light = !m_light; break;
     case MI_BLEND:  m_blend = !m_blend; break;
+    case MI_FASTGPU: m_fastGpu = !m_fastGpu; break;
+    case MI_FPS:    m_showFps = !m_showFps; m_fpsT = 0; m_pmFps = QPixmap(); break;
     case MI_BOOT:   m_bootlogo = !m_bootlogo; break;
     case MI_SKIP:   m_skip = (m_skip + 1) % 5; break;
     case MI_EXIT:   saveSettings(); stop(); emit exited(); return;
@@ -725,6 +747,23 @@ void EmuWidget::paintEvent(QPaintEvent*) {
     if (!m_pmPad.isNull())  p.drawPixmap(padBtnRect().topLeft(),  m_pmPad);     // pixmap hasil cache
     if (!m_pmMenu.isNull()) p.drawPixmap(menuBtnRect().topLeft(), m_pmMenu);
     p.setOpacity(1.0);
+
+    if (m_showFps && !m_fpsText.isEmpty()) {              // penampil FPS (pixmap di-cache, hanya dibuat ulang tiap ~1 detik)
+        if (m_pmFps.isNull()) {
+            QFont f = pxFont(14, true);
+            QFontMetrics fm(f);
+            QSize sz(fm.width(m_fpsText) + 12, fm.height() + 4);
+            m_pmFps = QPixmap(sz); m_pmFps.fill(Qt::transparent);
+            QPainter pf(&m_pmFps);
+            pf.setRenderHint(QPainter::Antialiasing, true);
+            pf.setPen(Qt::NoPen); pf.setBrush(QColor(0, 0, 0, 150));
+            pf.drawRoundedRect(QRectF(0, 0, sz.width(), sz.height()), 5, 5);
+            pf.setFont(f); pf.setPen(QColor(120, 255, 120));
+            pf.drawText(QRect(QPoint(0, 0), sz), Qt::AlignCenter, m_fpsText);
+        }
+        p.setOpacity(1.0);
+        p.drawPixmap(6, 6, m_pmFps);
+    }
 
     if (m_editing) {                                      // lapisan editor posisi
         for (int g = 0; g < G_COUNT; ++g) {

@@ -32,16 +32,17 @@ private:
     QList<Btn> m_btns; QList<Item> m_items;
     QList<QPixmap> m_pmIdle, m_pmDown;     // gambar tombol sudah dirender (ringan saat main)
     QPixmap m_dpadBase; QRect m_dpadRect;
-    QPixmap m_pmPad, m_pmMenu;             // pil PAD & MENU hasil cache
+    QPixmap m_pmPad, m_pmMenu, m_pmFps;             // pil PAD & MENU hasil cache
     QTimer m_t; QTime m_clock; qint64 m_next;
     QTime m_hit;
+    int m_fpsRun, m_fpsDraw; qint64 m_fpsT; QString m_fpsText;   // penghitung FPS
     bool m_showPad, m_menuOpen, m_touchSeen;
     int m_sel;                      // indeks item terpilih pada m_items
     int m_page;                     // 0 menu utama, 1 pengaturan, 2 tombol fisik, 3 tombol layar
     int m_waitAct;                  // >=0: menunggu penekanan tombol fisik untuk aksi ini
     QMap<int, unsigned> m_keymap;   // kode tombol fisik -> id joypad
     // Setelan (disimpan lewat QSettings)
-    bool m_light, m_blend, m_bootlogo; int m_skip, m_slot, m_view, m_vol;
+    bool m_light, m_blend, m_fastGpu, m_showFps, m_bootlogo; int m_skip, m_slot, m_view, m_vol;
     int m_padSize, m_padOpIdx;      // ukuran & transparansi tombol layar
     QPoint m_off[G_COUNT];          // pergeseran tiap kelompok tombol layar
     // Editor posisi

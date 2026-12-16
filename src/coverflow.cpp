@@ -58,14 +58,14 @@ void CoverFlow::paintEvent(QPaintEvent*) {
     // Header 2 baris: disembunyikan sementara saat jari menggeser bilah alfabet bawah
     if (!s_scrub) {
         p.setPen(QColor(220, 220, 220));
-        QFont f1("Nokia Sans S60"); f1.setPixelSize(15);
+        QFont f1("Nokia Sans S60"); f1.setPixelSize(19);
         p.setFont(f1);
-        p.drawText(QRect(16, 4, width() - 32, 20), Qt::AlignHCenter | Qt::AlignVCenter, "NPSX");
+        p.drawText(QRect(16, 12, width() - 32, 24), Qt::AlignHCenter | Qt::AlignVCenter, "NPSX");
 
         p.setPen(Qt::white);
-        QFont f2("Nokia Sans S60"); f2.setPixelSize(22); f2.setBold(true);
+        QFont f2("Nokia Sans S60"); f2.setPixelSize(27); f2.setBold(true);
         p.setFont(f2);
-        p.drawText(QRect(16, 26, width() - 32, 30), Qt::AlignHCenter | Qt::AlignVCenter,
+        p.drawText(QRect(16, 38, width() - 32, 36), Qt::AlignHCenter | Qt::AlignVCenter,
                    QFontMetrics(f2).elidedText(m_games[idx].title, Qt::ElideRight, width() - 32));
     }
 
@@ -73,6 +73,7 @@ void CoverFlow::paintEvent(QPaintEvent*) {
     int cs = qMin((int)(height() * 0.67), (int)(width() * 0.50));
     int cx = width() / 2;
     int cy = height() * 54 / 100;
+    if (cy - cs / 2 < 80) cy = 80 + cs / 2;           // sampul tidak menabrak judul yang lebih besar
 
     // Gambar dari kartu terjauh (kiri & kanan) menuju kartu tengah
     int lo = qMax(0, centerIdx - 3), hi = qMin(m_games.size() - 1, centerIdx + 3);
