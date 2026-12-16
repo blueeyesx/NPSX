@@ -1,47 +1,31 @@
-TEMPLATE = app
-TARGET = NPSX
-VERSION = 1.0.0
-
+# NPSX - emulator PS1 untuk Symbian Anna, oleh NRetro
+# Nokia E6 / Symbian^3 Anna  (Qt 4.7.4, Qt SDK + Nokia Qt SDK 1.2)
 QT += core gui multimedia
-
-CONFIG -= exceptions
-CONFIG += exceptions_off
-DEFINES += QT_NO_EXCEPTIONS
-
-INCLUDEPATH += src
-exists(core): INCLUDEPATH += core
-exists(core/frontend/libretro): INCLUDEPATH += core/frontend/libretro
-exists(core/include): INCLUDEPATH += core/include
-
-SOURCES += src/main.cpp \
-           src/core.cpp \
-           src/emuwidget.cpp \
-           src/coverflow.cpp \
-           src/filters.cpp
-
-HEADERS += src/core.h \
-           src/emuwidget.h \
-           src/coverflow.h \
-           src/filters.h
-
-exists(src/library.cpp): SOURCES += src/library.cpp
-exists(src/library.h): HEADERS += src/library.h
+TARGET = NPSX
+TEMPLATE = app
+VERSION = 0.1.0
 
 symbian {
-    TARGET.UID3 = 0xE4E50582
-    TARGET.CAPABILITY = ReadUserData WriteUserData UserEnvironment
-    TARGET.EPOCHEAPSIZE = 0x400000 0x4000000
+    TARGET.UID3 = 0xE1A2B3C4            # ganti dgn UID dev/self-signed
+    TARGET.CAPABILITY += UserEnvironment
+    TARGET.EPOCHEAPSIZE = 0x400000 0x10000000
     TARGET.EPOCSTACKSIZE = 0x14000
+    DEFINES += SYMBIAN_BUILD
 
+    # Optimasi spesifik arsitektur ARM1176JZF-S + hardware VFP Nokia E6
+    QMAKE_CFLAGS_RELEASE += -O3 -march=armv6k -mtune=arm1176jzf-s -mfloat-abi=softfp -mfpu=vfp -ffast-math -fomit-frame-pointer
+    QMAKE_CXXFLAGS_RELEASE += -O3 -march=armv6k -mtune=arm1176jzf-s -mfloat-abi=softfp -mfpu=vfp -ffast-math -fomit-frame-pointer
+
+    # Static lib core hasil build patch symbian-platform
+    MMP_RULES += "STATICLIBRARY pcsx_rearmed_libretro_symbian.lib"
+    LIBS += -llibc -llibm
+    INCLUDEPATH += $$PWD/core/include
     ICON = icon.svg
-    LIBS += -lpcsx_rearmed_libretro_symbian -lws32 -leikcore -lcone
-
-    vendorinfo.pkg_prerules = \
-        "%{\"NRetro\"}" \
-        ":\"NRetro\""
-    DEPLOYMENT += vendorinfo
-
-    QMAKE_CFLAGS_RELEASE += -O3 -fno-strict-aliasing
-    QMAKE_CXXFLAGS += -fno-exceptions
-    QMAKE_CXXFLAGS_RELEASE += -O3 -fno-strict-aliasing -fno-exceptions
+    DEPLOYMENT.display_name = NPSX
+    vendorinfo = "%{\"NRetro\"}" ":\"NRetro\""
+    npsx_deployment.pkg_prerules += vendorinfo
+    DEPLOYMENT += npsx_deployment
 }
+
+SOURCES += src/main.cpp src/core.cpp src/emuwidget.cpp src/coverflow.cpp src/library.cpp src/unwind_stubs.cpp
+HEADERS += src/core.h src/emuwidget.h src/coverflow.h src/library.h
