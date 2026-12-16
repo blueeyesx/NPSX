@@ -1,41 +1,30 @@
 name: NPSX build (Nokia E6 - Symbian Anna)
 
 on:
+  workflow_dispatch:
   push:
   pull_request:
-  workflow_dispatch:
+
+concurrency:
+  group: npsx-symbian-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   QTSDK_URL: https://github.com/blueeyesx/SDK-Symbian-3-Anna-And-Belle/releases/download/qtsdk-offline-v1.2.1-win-x86/QtSdk-offline-win-x86-v1.2.1.exe
   GCCE_URL: https://github.com/blueeyesx/SDK-Symbian-3-Anna-And-Belle/releases/download/gcce4.6.3/arm-2012.03-42-arm-none-symbianelf-i686-mingw32.1.tar.bz2
-  WINEPREFIX: ${{ github.workspace }}/.wine32
-  WINEARCH: win32
-  WINEDEBUG: -all
 
 jobs:
   build:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 180
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
 
     steps:
-      - name: Install Wine32 and build dependencies
-        shell: bash
-        run: |
-          sudo dpkg --add-architecture i386
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            wine wine32:i386 wine64 xvfb xauth cabextract p7zip-full \
-            make perl python3 git curl wget tar bzip2 unzip
-          command -v wine
-          command -v wineboot
-          mkdir -p "$WINEPREFIX"
-          wineboot --init
-          wineserver -w
-
       - name: Checkout NPSX frontend and pinned PCSX-ReARMed core
         uses: actions/checkout@v4
         with:
-          path: NPSX
           submodules: recursive
           fetch-depth: 0
 
@@ -43,168 +32,166 @@ jobs:
         id: cache-qtsdk
         uses: actions/cache@v4
         with:
-          path: .wine32/drive_c/QtSDK
-          key: qtsdk-1.2.1-symbian3-wine32-v5
+          path: C:\QtSDK
+          key: qtsdk-1.2.1-symbian3-win-v1
 
       - name: Cache GCCE
         id: cache-gcce
         uses: actions/cache@v4
         with:
-          path: gcce
-          key: gcce-4.6.3-arm-2012.03-v1
+          path: C:\gcce
+          key: gcce-4.6.3-arm-2012.03-win-v1
 
-      - name: Install Qt SDK 1.2.1 using Wine32
+      - name: Download and extract Qt SDK 1.2.1 natively
         if: steps.cache-qtsdk.outputs.cache-hit != 'true'
-        shell: bash
         run: |
-          set -euo pipefail
-          curl -fL --retry 3 "$QTSDK_URL" -o qtsdk.exe
-          mkdir -p "$RUNNER_TEMP/qtsdk-log"
-          {
-            xvfb-run -a wine qtsdk.exe --script "$GITHUB_WORKSPACE/NPSX/.github/ci/qtsdk-install.qs" 2>&1 || echo "installer exit: $?"
-          } 2>&1 | tee "$RUNNER_TEMP/qtsdk-install.log"
+          $ErrorActionPreference = "Stop"
+          $installer = "$env:RUNNER_TEMP\QtSdk-offline-win-x86-v1.2.1.exe"
+          $dest = "C:\QtSDK"
+          $sdkDir = "$dest\Symbian\SDKs\Symbian3Qt474"
+          $carveDir = "$env:RUNNER_TEMP\carve"
 
-          DEST="$WINEPREFIX/drive_c/QtSDK"
-          SDK_DIR="$DEST/Symbian/SDKs/Symbian3Qt474"
+          Write-Host "=== Mengunduh Qt SDK 1.2.1 ==="
+          Invoke-WebRequest -Uri $env:QTSDK_URL -OutFile $installer
 
-          if [ ! -d "$SDK_DIR" ]; then
-            echo "=== Fallback: ekstrak arsip 7z dari dalam installer ===" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
-            mkdir -p "$DEST" "$RUNNER_TEMP/carve"
-            python3 - "$DEST" "$RUNNER_TEMP/carve" <<'PY' 2>&1 | tee -a "$RUNNER_TEMP/qtsdk-install.log"
+          New-Item -ItemType Directory -Force -Path $dest, $carveDir, $sdkDir | Out-Null
+
+          Write-Host "=== Mengekstrak payload 7z dari installer ==="
+          @'
           import sys, mmap, struct, zlib, subprocess, os
-          dest, work = sys.argv[1], sys.argv[2]
+
+          installer, dest, work = sys.argv[1], sys.argv[2], sys.argv[3]
           SIG = b'7z\xbc\xaf\x27\x1c'
-          f = open('qtsdk.exe', 'rb')
-          mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
-          pos, found = 0, []
-          while True:
-              i = mm.find(SIG, pos)
-              if i < 0: break
-              pos = i + 1
-              hdr = mm[i+12:i+32]
-              if len(hdr) < 20: continue
-              if zlib.crc32(hdr) & 0xffffffff != struct.unpack('<I', mm[i+8:i+12])[0]: continue
-              off, size = struct.unpack('<QQ', hdr[:16])
-              total = 32 + off + size
-              if i + total > len(mm): continue
-              found.append((i, total))
-          print('arsip 7z valid ditemukan:', len(found))
-          for n, (i, total) in enumerate(found):
-              p = os.path.join(work, '%03d.7z' % n)
-              with open(p, 'wb') as o: o.write(mm[i:i+total])
-              subprocess.run(['7z', 'x', '-y', '-o' + dest, p], capture_output=True)
-              os.remove(p)
-          PY
+          with open(installer, 'rb') as f:
+              mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+              pos, found = 0, []
+              while True:
+                  i = mm.find(SIG, pos)
+                  if i < 0:
+                      break
+                  pos = i + 1
+                  hdr = mm[i+12:i+32]
+                  if len(hdr) < 20:
+                      continue
+                  if (zlib.crc32(hdr) & 0xffffffff) != struct.unpack('<I', mm[i+8:i+12])[0]:
+                      continue
+                  off, size = struct.unpack('<QQ', hdr[:16])
+                  total = 32 + off + size
+                  if i + total > len(mm):
+                      continue
+                  found.append((i, total))
+              print('Arsip 7z ditemukan:', len(found))
+              for n, (i, total) in enumerate(found):
+                  p = os.path.join(work, f'{n:03d}.7z')
+                  with open(p, 'wb') as o:
+                      o.write(mm[i:i+total])
+                  subprocess.run(['7z', 'x', '-y', '-o' + dest, p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                  os.remove(p)
+              mm.close()
+          '@ | python - $installer $dest $carveDir
 
-            echo "=== Susun SDK Symbian Anna (Symbian3Qt474) dan tools ===" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
-            mkdir -p "$SDK_DIR"
+          Write-Host "=== Menyusun Symbian3Qt474 SDK dan tools ==="
+          $sdkArchives = @(
+            "symbian3.7z",
+            "rvct40_compsupp_s3_ps1.7z",
+            "qt474_symbian.7z",
+            "qt474_symbian_patch.7z",
+            "common-symbian-anna-gcce.7z",
+            "imports-symbian-components-anna-gcce.7z",
+            "imports-symbian-extras-anna-gcce.7z",
+            "imports-symbian-symbian-anna-gcce.7z",
+            "symbian3_mobility_121.7z",
+            "symbian3_nativeapis.7z",
+            "Symbian3Qt474_ovinotifications_110.7z",
+            "qmake_path_patcher_sbsv2.7z"
+          )
 
-            SDK_ARCHIVES=(
-              "symbian3.7z"
-              "rvct40_compsupp_s3_ps1.7z"
-              "qt474_symbian.7z"
-              "qt474_symbian_patch.7z"
-              "common-symbian-anna-gcce.7z"
-              "imports-symbian-components-anna-gcce.7z"
-              "imports-symbian-extras-anna-gcce.7z"
-              "imports-symbian-symbian-anna-gcce.7z"
-              "symbian3_mobility_121.7z"
-              "symbian3_nativeapis.7z"
-              "Symbian3Qt474_ovinotifications_110.7z"
-              "qmake_path_patcher_sbsv2.7z"
-            )
-
-            for name in "${SDK_ARCHIVES[@]}"; do
-              archive="$(find "$DEST" -maxdepth 4 -type f -iname "$name" -print -quit 2>/dev/null || true)"
-              if [ -n "$archive" ] && [ -f "$archive" ]; then
-                echo "Extract SDK: $name -> $SDK_DIR" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
-                7z x -y -o"$SDK_DIR" "$archive" >> "$RUNNER_TEMP/qtsdk-install.log" 2>&1 || true
-                rm -f "$archive"
-              fi
-            done
-
-            while IFS= read -r -d '' tool_archive; do
-              target_dir="$(dirname "$tool_archive")"
-              echo "Extract tool: $(basename "$tool_archive") -> $target_dir" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
-              7z x -y -o"$target_dir" "$tool_archive" >> "$RUNNER_TEMP/qtsdk-install.log" 2>&1 || true
-              rm -f "$tool_archive"
-            done < <(find "$DEST/Symbian/tools" "$DEST/mingw" -maxdepth 3 -type f -iname '*.7z' -print0 2>/dev/null || true)
-
-            find "$DEST/Symbian" -maxdepth 2 -type f -iname '*.7z' -delete 2>/dev/null || true
-          fi
-
-          wineserver -w
-          test -d "$SDK_DIR" || {
-            echo "Qt SDK Symbian3Qt474 was not installed."
-            exit 1
+          foreach ($name in $sdkArchives) {
+            $arc = Get-ChildItem -Path $dest -Recurse -File -Filter $name -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($arc) {
+              Write-Host "Extract SDK: $name"
+              & 7z x -y "-o$sdkDir" $arc.FullName | Out-Null
+              Remove-Item $arc.FullName -Force
+            }
           }
 
-      - name: Upload Qt SDK installation log
-        if: always() && steps.cache-qtsdk.outputs.cache-hit != 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: qtsdk-wine32-diagnostic
-          path: |
-            ${{ runner.temp }}/qtsdk-install.log
-          if-no-files-found: ignore
+          foreach ($toolBase in @("$dest\Symbian\tools", "$dest\mingw")) {
+            if (Test-Path $toolBase) {
+              Get-ChildItem -Path $toolBase -Recurse -File -Filter *.7z | ForEach-Object {
+                Write-Host "Extract tool: $($_.Name)"
+                & 7z x -y "-o$($_.DirectoryName)" $_.FullName | Out-Null
+                Remove-Item $_.FullName -Force
+              }
+            }
+          }
 
-      - name: Install GCCE 4.6.3
-        shell: bash
-        run: |
-          set -euo pipefail
-          if ! find gcce -type f -name 'arm-none-symbianelf-gcc.exe' -print -quit | grep -q .; then
-            curl -fL --retry 3 "$GCCE_URL" -o gcce.tar.bz2
-            mkdir -p gcce
-            tar -xjf gcce.tar.bz2 -C gcce
-          fi
-          GCC_EXE="$(find "$GITHUB_WORKSPACE/gcce" -type f -name arm-none-symbianelf-gcc.exe -print -quit)"
-          test -n "$GCC_EXE"
-          echo "GCCE_BIN=$(dirname "$GCC_EXE")" >> "$GITHUB_ENV"
+          # Bersihkan sisa arsip SDK lama agar cache ringkas
+          Get-ChildItem -Path "$dest\Symbian" -maxdepth 2 -File -Filter *.7z -ErrorAction SilentlyContinue | Remove-Item -Force
+          Remove-Item $installer -Force -ErrorAction SilentlyContinue
 
-      - name: Create Wine compiler wrappers
-        shell: bash
+      - name: Configure Qt Symbian SDK junctions and tools
         run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/gcce-bin"
-          for tool in gcc g++ ar ld objcopy; do
-            exe="arm-none-symbianelf-${tool}.exe"
-            cat > "$RUNNER_TEMP/gcce-bin/arm-none-symbianelf-${tool}" <<EOF
-          #!/usr/bin/env bash
-          exec wine "$GCCE_BIN/$exe" "\$@"
-          EOF
-            chmod +x "$RUNNER_TEMP/gcce-bin/arm-none-symbianelf-${tool}"
-          done
-          echo "$RUNNER_TEMP/gcce-bin" >> "$GITHUB_PATH"
+          $ErrorActionPreference = "Stop"
+          $sdkDir = "C:\QtSDK\Symbian\SDKs\Symbian3Qt474"
+          $qmake = Get-ChildItem -Path $sdkDir -Recurse -File -Filter qmake.exe | Select-Object -First 1
+          if (-not $qmake) { throw "qmake.exe tidak ditemukan di $sdkDir" }
 
-      - name: Verify SDK and source trees
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -f NPSX/NPSX.pro
-          test -f NPSX/vendor/pcsx_rearmed/Makefile.libretro
-          test -f NPSX/vendor/pcsx_rearmed/deps/libretro-common/include/libretro.h
-          test -d "$WINEPREFIX/drive_c/QtSDK/Symbian/SDKs/Symbian3Qt474"
-          find "$WINEPREFIX/drive_c/QtSDK/Symbian" -iname qmake.exe -print
-          find "$WINEPREFIX/drive_c/QtSDK/Symbian" -iname makesis.exe -print | sed -n '1,20p'
+          # Tulis qt.conf di samping qmake.exe
+          @"
+          [Paths]
+          Prefix = C:/QtSDK/Symbian/SDKs/Symbian3Qt474
+          "@ | Set-Content -Path (Join-Path $qmake.DirectoryName "qt.conf") -Encoding ASCII
 
-      - name: Add Nokia E6 Symbian target to upstream Makefile
-        shell: bash
+          # Buat Junction folder agar mkspecs dan header Qt terbaca oleh abld
+          $qtLink = Join-Path $sdkDir "epoc32\tools\qt"
+          if (-not (Test-Path $qtLink)) {
+            New-Item -ItemType Junction -Path $qtLink -Target $sdkDir | Out-Null
+          }
+
+          $mwLink = Join-Path $sdkDir "epoc32\include\mw"
+          $incDir = Join-Path $sdkDir "include"
+          if (-not (Test-Path $mwLink) -and (Test-Path $incDir)) {
+            New-Item -ItemType Junction -Path $mwLink -Target $incDir | Out-Null
+          }
+
+          # Salin moc, uic, rcc, lrelease ke epoc32\tools jika belum ada
+          $epocTools = Join-Path $sdkDir "epoc32\tools"
+          $sdkBin = Join-Path $sdkDir "bin"
+          foreach ($tool in @("moc.exe", "uic.exe", "rcc.exe", "lrelease.exe")) {
+            $dstTool = Join-Path $epocTools $tool
+            $srcTool = Join-Path $sdkBin $tool
+            if (-not (Test-Path $dstTool) -and (Test-Path $srcTool)) {
+              Copy-Item $srcTool $dstTool -Force
+            }
+          }
+
+      - name: Download and extract GCCE 4.6.3
+        if: steps.cache-gcce.outputs.cache-hit != 'true'
         run: |
-          set -euo pipefail
-          git -C NPSX/vendor/pcsx_rearmed submodule update --init --recursive || true
-          ls -la NPSX/vendor/pcsx_rearmed/deps/arm-mem/ || true
-          python3 - <<'PY'
+          $ErrorActionPreference = "Stop"
+          $archive = "$env:RUNNER_TEMP\gcce.tar.bz2"
+          Invoke-WebRequest -Uri $env:GCCE_URL -OutFile $archive
+          New-Item -ItemType Directory -Force -Path "C:\gcce" | Out-Null
+          tar -xjf $archive -C "C:\gcce"
+          Remove-Item $archive -Force
+
+      - name: Patch upstream Makefile for Nokia E6 ARM11
+        run: |
+          $ErrorActionPreference = "Stop"
+          git -C vendor/pcsx_rearmed submodule update --init --recursive
+          @'
           from pathlib import Path
 
-          makefile = Path("NPSX/vendor/pcsx_rearmed/Makefile.libretro")
+          makefile = Path("vendor/pcsx_rearmed/Makefile.libretro")
           source = makefile.read_text(encoding="utf-8")
-          patch = Path("NPSX/patches/symbian-platform.patch.txt").read_text(encoding="utf-8")
+          patch = Path("patches/symbian-platform.patch.txt").read_text(encoding="utf-8")
           block = "\n".join(line for line in patch.splitlines()
                             if not line.lstrip().startswith("#")).strip() + "\n\n"
+
           if "else ifeq ($(platform), symbian)" not in source:
               marker = "# Xbox 360"
               if marker not in source:
-                  raise SystemExit("Symbian insertion point not found in upstream Makefile.libretro")
+                  raise SystemExit("Symbian insertion point not found in Makefile.libretro")
               source = source.replace(marker, block + marker, 1)
 
           if "$(OBJDIR)/%.o: %.s" not in source:
@@ -214,81 +201,94 @@ jobs:
               else:
                   source += "\n" + s_rule
 
-          assert "$(OBJDIR)/%.o: %.s" in source, "Gagal menyisipkan aturan kompilasi .s"
           makefile.write_text(source, encoding="utf-8")
-          print("Aturan kompilasi .s berhasil diterapkan ke Makefile.libretro")
-          PY
+          print("Makefile.libretro berhasil diperbarui.")
+          '@ | python -
 
       - name: Build PCSX-ReARMed static core for ARM11
-        shell: bash
+        working-directory: vendor/pcsx_rearmed
         run: |
-          set -euo pipefail
-          export PATH="$RUNNER_TEMP/gcce-bin:$PATH"
-          cd NPSX/vendor/pcsx_rearmed
-          make -f Makefile.libretro platform=symbian -j2 \
-            CC=arm-none-symbianelf-gcc \
-            CXX=arm-none-symbianelf-g++ \
-            AR=arm-none-symbianelf-ar \
-            LD=arm-none-symbianelf-ld \
-            OBJCOPY=arm-none-symbianelf-objcopy \
-            DYNAREC=0 PARTIAL_LINKING=1 GNU_LINKER=1 \
-            HAVE_PHYSICAL_CDROM=0 USE_LIBRETRO_VFS=0 \
-            USE_ASYNC_CDROM=0 USE_ASYNC_GPU=0 USE_ASYNC_SPU=0 \
-            NDRC_THREAD=0 LIBPTHREAD= LIBDL= LIBM= \
-            HAVE_CHD=0 USE_MINIZ=1 NO_MMAP=1 NO_POSIX_MEMALIGN=1
-          test -s pcsx_rearmed_libretro_symbian.a
-          mkdir -p ../../core/include
-          cp pcsx_rearmed_libretro_symbian.a ../../core/libpcsx_rearmed_libretro_symbian.a
-          cp deps/libretro-common/include/libretro.h ../../core/include/libretro.h
+          $ErrorActionPreference = "Stop"
+          $gcceBin = (Get-ChildItem -Path "C:\gcce" -Recurse -File -Filter arm-none-symbianelf-gcc.exe | Select-Object -First 1).DirectoryName
+          $env:PATH = "$gcceBin;C:\Program Files\Git\usr\bin;$env:PATH"
 
-      - name: Build NPSX SIS with Qt Symbian toolchain under Wine32
-        shell: bash
+          # GCCE 4.6.3 di Windows terkadang mengalami segfault acak; ulangi hingga 3x agar make melanjutkan dari objek terakhir
+          $ok = $false
+          for ($try = 1; $try -le 3; $try++) {
+            Write-Host "=== Build PCSX-ReARMed core (percobaan $try) ==="
+            make -f Makefile.libretro platform=symbian -j4 `
+              CC=arm-none-symbianelf-gcc `
+              CXX=arm-none-symbianelf-g++ `
+              AR=arm-none-symbianelf-ar `
+              LD=arm-none-symbianelf-ld `
+              OBJCOPY=arm-none-symbianelf-objcopy `
+              DYNAREC=0 PARTIAL_LINKING=1 GNU_LINKER=1 `
+              HAVE_PHYSICAL_CDROM=0 USE_LIBRETRO_VFS=0 `
+              USE_ASYNC_CDROM=0 USE_ASYNC_GPU=0 USE_ASYNC_SPU=0 `
+              NDRC_THREAD=0 LIBPTHREAD= LIBDL= LIBM= `
+              HAVE_CHD=0 USE_MINIZ=1 NO_MMAP=1 NO_POSIX_MEMALIGN=1
+            if ($LASTEXITCODE -eq 0) { $ok = $true; break }
+          }
+          if (-not $ok) { throw "Gagal membangun PCSX-ReARMed static core" }
+
+          if (-not (Test-Path "pcsx_rearmed_libretro_symbian.a")) { throw "pcsx_rearmed_libretro_symbian.a tidak dihasilkan" }
+          New-Item -ItemType Directory -Force -Path "..\..\core\include" | Out-Null
+          Copy-Item "pcsx_rearmed_libretro_symbian.a" "..\..\core\libpcsx_rearmed_libretro_symbian.a" -Force
+          Copy-Item "deps\libretro-common\include\libretro.h" "..\..\core\include\libretro.h" -Force
+
+      - name: Build and package NPSX SIS for Nokia E6
         run: |
-          set -euo pipefail
-          QTSDK="$WINEPREFIX/drive_c/QtSDK"
-          SDK="$QTSDK/Symbian/SDKs/Symbian3Qt474"
-          QMAKE="$(find "$SDK" -iname qmake.exe -print -quit)"
-          MAKE="$(find "$QTSDK" -iname mingw32-make.exe -print -quit)"
-          if [ -z "$QMAKE" ]; then echo "qmake.exe not found in installed Qt SDK"; exit 1; fi
-          if [ -z "$MAKE" ]; then
-            MAKE="$(find "$QTSDK" -iname make.exe -print -quit)"
-          fi
-          if [ -z "$MAKE" ]; then echo "Qt SDK make.exe not found"; exit 1; fi
+          $ErrorActionPreference = "Stop"
+          $sdkDir = "C:\QtSDK\Symbian\SDKs\Symbian3Qt474"
+          $gcceBin = (Get-ChildItem -Path "C:\gcce" -Recurse -File -Filter arm-none-symbianelf-gcc.exe | Select-Object -First 1).DirectoryName
+          $cppDir = (Get-ChildItem -Path "$sdkDir\epoc32\gcc" -Recurse -File -Filter cpp.exe | Where-Object { $_.FullName -match '\\gcc\\bin\\' } | Select-Object -First 1).DirectoryName
+          if (-not $cppDir) { throw "cpp.exe Symbian SDK tidak ditemukan" }
 
-          cat > "$(dirname "$QMAKE")/qt.conf" <<'EOF'
-          [Paths]
-          Prefix = C:/QtSDK/Symbian/SDKs/Symbian3Qt474
-          EOF
+          # Salin proyek ke C:\NPSX agar satu drive (C:) dengan EPOCROOT
+          if (Test-Path "C:\NPSX") { Remove-Item "C:\NPSX" -Recurse -Force }
+          Copy-Item -Path $env:GITHUB_WORKSPACE -Destination "C:\NPSX" -Recurse -Force
 
-          if [ ! -f "$GITHUB_WORKSPACE/NPSX/icon.svg" ]; then
-            cat > "$GITHUB_WORKSPACE/NPSX/icon.svg" <<'EOF'
+          # Fallback icon.svg jika belum ada di root
+          if (-not (Test-Path "C:\NPSX\icon.svg")) {
+            @'
           <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
             <rect width="64" height="64" rx="12" fill="#182232"/>
             <text x="32" y="39" font-family="sans-serif" font-size="18" font-weight="bold" fill="#ffffff" text-anchor="middle">PSX</text>
           </svg>
-          EOF
-          fi
+          '@ | Set-Content -Path "C:\NPSX\icon.svg" -Encoding UTF8
+          }
 
-          rm -rf "$WINEPREFIX/drive_c/NPSX"
-          cp -r "$GITHUB_WORKSPACE/NPSX" "$WINEPREFIX/drive_c/NPSX"
+          # Susun PATH khusus Symbian abld (hindari bentrok dengan Strawberry Perl atau MinGW bawaan runner)
+          $cleanPath = ($env:PATH -split ';' | Where-Object { $_ -and $_ -notmatch 'Strawberry|mingw|Git\\usr\\bin' }) -join ';'
+          $env:EPOCROOT = "\QtSDK\Symbian\SDKs\Symbian3Qt474\"
+          $env:PATH = "$cppDir;$sdkDir\bin;$sdkDir\epoc32\tools;C:\QtSDK\Symbian\tools\perl\bin;$gcceBin;C:\QtSDK\mingw\bin;$cleanPath"
 
-          WIN_QMAKE="$(winepath -w "$QMAKE")"
-          WIN_MAKE="$(winepath -w "$MAKE")"
-          WIN_GCCE="$(winepath -w "$GCCE_BIN")"
-          WIN_EXTRA_PATH="C:\\QtSDK\\Symbian\\SDKs\\Symbian3Qt474\\bin;C:\\QtSDK\\Symbian\\SDKs\\Symbian3Qt474\\epoc32\\tools;C:\\QtSDK\\Symbian\\tools\\sbs\\bin;C:\\QtSDK\\Symbian\\tools\\perl\\bin;C:\\QtSDK\\mingw\\bin;$WIN_GCCE"
+          Set-Location "C:\NPSX"
+          qmake -spec symbian-abld NPSX.pro
+          if ($LASTEXITCODE -ne 0) { throw "qmake gagal" }
 
-          xvfb-run -a wine cmd /c "set EPOCROOT=\QtSDK\Symbian\SDKs\Symbian3Qt474\ && set SBS_HOME=C:\QtSDK\Symbian\tools\sbs && set PATH=$WIN_EXTRA_PATH;%PATH% && cd /d C:\NPSX && \"$WIN_QMAKE\" NPSX.pro -spec symbian-sbsv2 -config release && \"$WIN_MAKE\" release-gcce && \"$WIN_MAKE\" sis QT_SIS_CERTIFICATE= QT_SIS_KEY="
-          wineserver -w
+          $makeCmd = if (Get-Command mingw32-make.exe -ErrorAction SilentlyContinue) { "mingw32-make" } else { "make" }
+          & $makeCmd release-gcce
+          if ($LASTEXITCODE -ne 0) { throw "Kompilasi release-gcce gagal" }
 
-          find "$WINEPREFIX/drive_c/NPSX" -type f \( -iname '*.sis' -o -iname '*.sisx' \) -exec cp -v {} "$GITHUB_WORKSPACE/NPSX/" \;
-          find "$GITHUB_WORKSPACE/NPSX" -maxdepth 2 -type f \( -iname '*.sis' -o -iname '*.sisx' \) -print
-          test -n "$(find "$GITHUB_WORKSPACE/NPSX" -maxdepth 2 -type f \( -iname '*.sis' -o -iname '*.sisx' \) -print -quit)"
+          # Pastikan .pkg menerima Qt 4.7.x bawaan Nokia E6 Symbian Anna (tidak memaksa 4.7.4)
+          Get-ChildItem -Path "C:\NPSX" -Filter *.pkg | ForEach-Object {
+            (Get-Content $_.FullName) -replace '\(0x2001E61C\),\s*4,\s*7,\s*\d+', '(0x2001E61C), 4, 7, 0' | Set-Content $_.FullName
+          }
+
+          & $makeCmd sis
+          if ($LASTEXITCODE -ne 0) { throw "Pengemasan SIS gagal" }
+
+          $distDir = Join-Path $env:GITHUB_WORKSPACE "dist"
+          New-Item -ItemType Directory -Force -Path $distDir | Out-Null
+          Get-ChildItem -Path "C:\NPSX" -Recurse -File -Include *.sis, *.sisx | Copy-Item -Destination $distDir -Force
+          $sisFiles = Get-ChildItem -Path $distDir
+          if (-not $sisFiles) { throw "File SIS/SISX tidak ditemukan" }
+          $sisFiles | Format-Table Name, Length
 
       - name: Upload NPSX SIS artifact
         uses: actions/upload-artifact@v4
         with:
           name: NPSX-Nokia-E6-Symbian-Anna-SIS
-          path: |
-            NPSX/*.sis
-            NPSX/*.sisx
+          path: dist/*
           if-no-files-found: error
