@@ -1,5 +1,6 @@
 TEMPLATE = app
 TARGET = NPSX
+VERSION = 1.0.0
 
 QT += core gui multimedia
 
@@ -34,6 +35,11 @@ symbian {
 
     ICON = icon.svg
     LIBS += -lpcsx_rearmed_libretro_symbian
+
+    vendorinfo.pkg_prerules = \
+        "%{\"NRetro\"}" \
+        ":\"NRetro\""
+    DEPLOYMENT += vendorinfo
 
     QMAKE_CFLAGS_RELEASE += -O3 -fno-strict-aliasing
     QMAKE_CXXFLAGS += -fno-exceptions
