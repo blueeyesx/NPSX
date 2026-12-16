@@ -14,6 +14,7 @@ public:
     void unload();
     void runFrame();                 // satu frame emulasi
     void setButton(unsigned id, bool down);
+    bool pressed(unsigned id) const { return id < 16 && m_pad[id] != 0; }   // untuk efek tombol ditekan
     const QImage& frame() const { return m_frame; }
     bool running() const { return m_running; }
     double fps() const { return m_fps; }
