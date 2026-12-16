@@ -3,6 +3,10 @@ TARGET = NPSX
 
 QT += core gui multimedia
 
+CONFIG -= exceptions
+CONFIG += exceptions_off
+DEFINES += QT_NO_EXCEPTIONS
+
 INCLUDEPATH += src
 exists(core): INCLUDEPATH += core
 exists(core/frontend/libretro): INCLUDEPATH += core/frontend/libretro
@@ -30,5 +34,8 @@ symbian {
 
     ICON = icon.svg
     LIBS += -lpcsx_rearmed_libretro_symbian
-    MMP_RULES += "OPTION GCCE -O3 -fno-strict-aliasing"
+
+    QMAKE_CFLAGS_RELEASE += -O3 -fno-strict-aliasing
+    QMAKE_CXXFLAGS += -fno-exceptions
+    QMAKE_CXXFLAGS_RELEASE += -O3 -fno-strict-aliasing -fno-exceptions
 }
