@@ -44,7 +44,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .wine32/drive_c/QtSDK
-          key: qtsdk-1.2.1-symbian3-wine32-v5
+          key: qtsdk-1.2.1-symbian3-wine32-v4
 
       - name: Cache GCCE
         id: cache-gcce
@@ -99,7 +99,6 @@ jobs:
             echo "=== Susun SDK Symbian Anna (Symbian3Qt474) dan tools ===" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
             mkdir -p "$SDK_DIR"
 
-            # Ekstrak komponen khusus Symbian^3 Anna + Qt 4.7.4 sesuai urutan dependensi
             SDK_ARCHIVES=(
               "symbian3.7z"
               "rvct40_compsupp_s3_ps1.7z"
@@ -124,7 +123,6 @@ jobs:
               fi
             done
 
-            # Ekstrak arsip tools (sbs, perl, mingw) di direktori induknya masing-masing
             while IFS= read -r -d '' tool_archive; do
               target_dir="$(dirname "$tool_archive")"
               echo "Extract tool: $(basename "$tool_archive") -> $target_dir" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
@@ -132,12 +130,7 @@ jobs:
               rm -f "$tool_archive"
             done < <(find "$DEST/Symbian/tools" "$DEST/mingw" -maxdepth 3 -type f -iname '*.7z' -print0 2>/dev/null || true)
 
-            # Bersihkan sisa arsip SDK versi lama (Symbian1 / Qt4.6 / Qt4.7.3) agar cache tetap ringkas
             find "$DEST/Symbian" -maxdepth 2 -type f -iname '*.7z' -delete 2>/dev/null || true
-
-            echo "=== Hasil pencarian SDK Symbian, qmake, makesis ===" | tee -a "$RUNNER_TEMP/qtsdk-install.log"
-            find "$SDK_DIR" -type f \( -iname qmake.exe -o -iname makesis.exe \) -print 2>/dev/null | tee -a "$RUNNER_TEMP/qtsdk-install.log"
-            find "$DEST" -maxdepth 5 -type f \( -iname sbs.bat -o -iname perl.exe -o -iname mingw32-make.exe \) -print 2>/dev/null | tee -a "$RUNNER_TEMP/qtsdk-install.log"
           fi
 
           wineserver -w
@@ -198,6 +191,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          git -C NPSX/vendor/pcsx_rearmed submodule update --init --recursive || true
           python3 - <<'PY'
           from pathlib import Path
 
@@ -210,7 +204,16 @@ jobs:
               marker = "# Xbox 360"
               if marker not in source:
                   raise SystemExit("Symbian insertion point not found in upstream Makefile.libretro")
-              makefile.write_text(source.replace(marker, block + marker, 1), encoding="utf-8")
+              source = source.replace(marker, block + marker, 1)
+
+          if "$(OBJDIR)/%.o: %.s" not in source:
+              s_rule = "$(OBJDIR)/%.o: %.s\n\t@mkdir -p $(dir $@)\n\t$(CC) $(CFLAGS) -c -o $@ $<\n\n"
+              if "$(OBJDIR)/%.o: %.S" in source:
+                  source = source.replace("$(OBJDIR)/%.o: %.S", s_rule + "$(OBJDIR)/%.o: %.S", 1)
+              else:
+                  source += "\n" + s_rule
+
+          makefile.write_text(source, encoding="utf-8")
           PY
 
       - name: Build PCSX-ReARMed static core for ARM11
@@ -249,13 +252,11 @@ jobs:
           fi
           if [ -z "$MAKE" ]; then echo "Qt SDK make.exe not found"; exit 1; fi
 
-          # Tulis qt.conf di sebelah qmake.exe agar path mkspecs & epoc32 terbaca otomatis
           cat > "$(dirname "$QMAKE")/qt.conf" <<'EOF'
           [Paths]
           Prefix = C:/QtSDK/Symbian/SDKs/Symbian3Qt474
           EOF
 
-          # Buat icon.svg fallback jika belum ada di repo (dibutuhkan mifconv dari NPSX.pro)
           if [ ! -f "$GITHUB_WORKSPACE/NPSX/icon.svg" ]; then
             cat > "$GITHUB_WORKSPACE/NPSX/icon.svg" <<'EOF'
           <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
@@ -265,7 +266,6 @@ jobs:
           EOF
           fi
 
-          # Salin proyek ke C:\NPSX agar berada di drive C: yang sama dengan EPOCROOT
           rm -rf "$WINEPREFIX/drive_c/NPSX"
           cp -r "$GITHUB_WORKSPACE/NPSX" "$WINEPREFIX/drive_c/NPSX"
 
