@@ -7,7 +7,7 @@ Core: PCSX-ReARMed (libretro, di-link statis). Frontend: Qt 4.7 (Nokia Qt SDK 1.
 - `src/core.*` — host libretro (video RGB565, audio QAudioOutput, input, opsi core ringan).
 - `src/coverflow.*` — menu utama cover-flow (swipe/ketuk; kiri/kanan + Select; Backspace = keluar).
 - `src/emuwidget.*` — layar game: tombol fisik + overlay multitouch; Backspace = kembali ke menu; Tab = sembunyikan overlay.
-- `src/filters.*` — filter video software (Menu > Video > Filter): None, Nearest-neighbor, Scale2x, Scale3x, HQ2X, HQ4X, xBRZ 2x/3x, Super 2xSaI, FXAA, Scanlines, Grayscale, Vivid. Tanpa Qt, bisa diuji di PC. Filter aktif = core memberi frame asli (RGB32, resolusi PSX); frame diproses sekali per frame lalu di-cache.
+- `src/filters.*` — filter video software (Menu > Video > Filter): None, Nearest-neighbor, Scanlines, Scanlines Vivid, Vivid, Super 2xSaI, Scale2x, Scale3x, HQ2X, HQ4X, xBRZ 2x, xBRZ 3x, Grayscale, FXAA. Tanpa Qt, bisa diuji di PC. Filter aktif = core memberi frame asli (RGB32, resolusi PSX); frame diproses sekali per frame lalu di-cache.
 - `src/library.*` — pindai `.cue/.bin/.iso/.img/.chd/.pbp`; cover = `nama.jpg/png` di folder yang sama.
 
 ## Cara build (di PC)
