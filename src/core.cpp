@@ -66,35 +66,14 @@ bool Core::envCb(unsigned cmd, void* data) {
 void Core::videoCb(const void* d, unsigned w, unsigned h, size_t pitch) {
     if (!d) return;                                   // frame di-skip oleh core
     Core& c = get();
-    if (c.m_fmt != RETRO_PIXEL_FORMAT_XRGB8888 && c.m_rgb16) {
-        // Fast 2x integer scaling (320x240 -> 640x480) agar Qt menggambar 1:1 tanpa stretch-blitter
-        const unsigned scale2x = (w <= 320 && h <= 240) ? 2 : 1;
-        const unsigned dw = w * scale2x, dh = h * scale2x;
-        if (c.m_frame.width() != (int)dw || c.m_frame.height() != (int)dh || c.m_frame.format() != QImage::Format_RGB16)
-            c.m_frame = QImage(dw, dh, QImage::Format_RGB16);
-        if (scale2x == 2) {
-            const size_t dstStride = (size_t)dw * 2;
-            for (unsigned y = 0; y < h; y++) {
-                const quint16* src = (const quint16*)((const char*)d + y * pitch);
-                quint32* dst0 = (quint32*)c.m_frame.scanLine(y * 2);
-                for (unsigned x = 0; x < w; x++) {
-                    quint32 px = src[x];
-                    dst0[x] = px | (px << 16);
-                }
-                memcpy(c.m_frame.scanLine(y * 2 + 1), dst0, dstStride);
-            }
-        } else {
-            const size_t rowBytes = (size_t)w * 2;
-            if (pitch == rowBytes && (size_t)c.m_frame.bytesPerLine() == rowBytes) {
-                memcpy(c.m_frame.bits(), d, rowBytes * h);
-            } else {
-                const char* src = (const char*)d;
-                for (unsigned y = 0; y < h; y++)
-                    memcpy(c.m_frame.scanLine(y), src + y * pitch, rowBytes);
-            }
+    if (c.m_fmt != RETRO_PIXEL_FORMAT_XRGB8888) {
+        if (c.m_rgb16 || c.m_filter != VF_NONE) {
+            applyVideoFilter((const quint16*)d, w, h, pitch, c.m_filter, c.m_frame);
+            if (!c.m_rgb16)
+                c.m_frame = c.m_frame.convertToFormat(QImage::Format_RGB32);
+            c.m_frames++;
+            return;
         }
-        c.m_frames++;
-        return;
     }
 
     if (c.m_frame.width() != (int)w || c.m_frame.height() != (int)h || c.m_frame.format() != QImage::Format_RGB32)
