@@ -13,7 +13,7 @@
 // id item menu
 enum {
     MI_RESUME = 0, MI_SAVE, MI_LOAD, MI_SLOT, MI_SETTINGS, MI_KEYS, MI_EXIT,             // halaman 0
-    MI_VOL, MI_LIGHT, MI_BLEND, MI_FASTGPU, MI_FPS, MI_BOOT, MI_SKIP, MI_VIEW, MI_PADMENU, MI_BACK,         // halaman 1
+    MI_VOL, MI_LIGHT, MI_BLEND, MI_FASTGPU, MI_FPS, MI_BOOT, MI_SKIP, MI_CLOCK, MI_VIEW, MI_PADMENU, MI_BACK, // halaman 1
     MI_KEYRESET,                                                                        // halaman 2
     MI_PADON, MI_PADSIZE, MI_PADOP, MI_PADEDIT, MI_PADRESET,                            // halaman 3
     MI_KEY0 = 100                                                                       // 100..113 = aksi tombol
@@ -116,6 +116,7 @@ void EmuWidget::loadSettings() {
     m_vol      = s.value("vol", 100).toInt();
     m_padSize  = s.value("psz", 1).toInt();
     m_padOpIdx = s.value("pop", 1).toInt();
+    int clk    = s.value("cpuclk", 50).toInt();
     for (int g = 0; g < G_COUNT; ++g)
         m_off[g] = QPoint(s.value("off/" + QString::number(g) + "x", 0).toInt(),
                           s.value("off/" + QString::number(g) + "y", 0).toInt());
@@ -129,12 +130,14 @@ void EmuWidget::loadSettings() {
     if (m_vol > 100) m_vol = 100;
     if (m_padSize < 0 || m_padSize > 2) m_padSize = 1;
     if (m_padOpIdx < 0 || m_padOpIdx > 3) m_padOpIdx = 1;
+    if (clk < 30 || clk > 60) clk = 50;
+    Core::get().setCpuClock(clk);
 }
 
 void EmuWidget::saveSettings() {
     QSettings s("NRetro", "NPSX");
     s.setValue("light", m_light); s.setValue("blend", m_blend); s.setValue("fastgpu", m_fastGpu); s.setValue("showfps", m_showFps);
-    s.setValue("bootlogo", m_bootlogo); s.setValue("skip", m_skip);
+    s.setValue("bootlogo", m_bootlogo); s.setValue("skip", m_skip); s.setValue("cpuclk", Core::get().cpuClock());
     s.setValue("pad", m_showPad); s.setValue("slot", m_slot); s.setValue("view", m_view);
     s.setValue("vol", m_vol); s.setValue("psz", m_padSize); s.setValue("pop", m_padOpIdx);
     for (int g = 0; g < G_COUNT; ++g) {
@@ -147,7 +150,8 @@ void EmuWidget::saveSettings() {
 void EmuWidget::applySettings() {
     Core& c = Core::get();
     c.setVolume(m_vol);
-    c.setRgb16(m_view == 1);
+    c.setCpuClock(c.cpuClock());
+    c.setRgb16(m_view == 0);
     c.setVar("pcsx_rearmed_gpu_unai_lighting", m_light ? "enabled" : "disabled");
     c.setVar("pcsx_rearmed_gpu_unai_blending", m_blend ? "enabled" : "disabled");
     c.setVar("pcsx_rearmed_gpu_unai_old_renderer", m_fastGpu ? "enabled" : "disabled");
@@ -469,7 +473,7 @@ void EmuWidget::layoutMenu() {
     if (m_page == 0) {
         ids << MI_RESUME << MI_SAVE << MI_LOAD << MI_SLOT << MI_SETTINGS << MI_KEYS << MI_EXIT;
     } else if (m_page == 1) {
-        ids << MI_VOL << MI_LIGHT << MI_BLEND << MI_FASTGPU << MI_FPS << MI_BOOT << MI_SKIP << MI_VIEW << MI_PADMENU << MI_BACK;
+        ids << MI_VOL << MI_LIGHT << MI_BLEND << MI_FASTGPU << MI_FPS << MI_BOOT << MI_SKIP << MI_CLOCK << MI_VIEW << MI_PADMENU << MI_BACK;
     } else if (m_page == 3) {
         ids << MI_PADON << MI_PADSIZE << MI_PADOP << MI_PADEDIT << MI_PADRESET << MI_BACK;
     } else {
@@ -519,8 +523,9 @@ QString EmuWidget::itemText(int id) const {
     case MI_SKIP: {
         const char* n[5] = { "Auto", "Mati", "1", "2", "3" };
         return QString("Frameskip: ") + n[m_skip]; }
+    case MI_CLOCK:  return QString("CPU Clock PSX: ") + QString::number(Core::get().cpuClock()) + "%";
     case MI_VIEW: {
-        const char* v[3] = { "4:3 (32-bit)", "4:3 (16-bit)", "1:1 (asli)" };
+        const char* v[3] = { "4:3 (16-bit)", "4:3 (32-bit)", "1:1" };
         return QString("Tampilan: ") + v[m_view]; }
     case MI_PADMENU: return "Tombol layar  >";
     case MI_PADON:  return QString("Tombol layar: ") + (m_showPad ? "ON" : "OFF");
@@ -564,7 +569,7 @@ void EmuWidget::goPage(int page, int sel) {
 void EmuWidget::backPage() {
     if (m_page == 1) goPage(0, 4);
     else if (m_page == 2) goPage(0, 5);
-    else if (m_page == 3) goPage(1, 8);
+    else if (m_page == 3) goPage(1, 9);
 }
 
 void EmuWidget::togglePad() {
@@ -619,6 +624,12 @@ void EmuWidget::activate(int id) {
     case MI_FPS:    m_showFps = !m_showFps; m_fpsT = 0; m_pmFps = QPixmap(); break;
     case MI_BOOT:   m_bootlogo = !m_bootlogo; break;
     case MI_SKIP:   m_skip = (m_skip + 1) % 5; break;
+    case MI_CLOCK: {
+        int c = Core::get().cpuClock();
+        int next = (c < 35) ? 35 : (c < 40 ? 40 : (c < 45 ? 45 : (c < 50 ? 50 : (c < 57 ? 57 : 35))));
+        Core::get().setCpuClock(next);
+        break;
+    }
     case MI_EXIT:   saveSettings(); stop(); emit exited(); return;
     }
     applySettings();
@@ -737,7 +748,7 @@ void EmuWidget::paintEvent(QPaintEvent*) {
     }
     if (m_editing) p.fillRect(rect(), QColor(0, 0, 0, 110));
 
-    // Gambar tombol memakai QPixmap ber-alpha bersih + setOpacity langsung (tanpa kotak gelap)
+    // Batching setOpacity agar tidak mengganti state QPainter 16x per frame
     const qreal op = m_editing ? 0.9 : PADOP[m_padOpIdx];
     p.setOpacity(op);
     if (m_showPad || m_editing) {

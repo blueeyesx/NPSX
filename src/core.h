@@ -19,6 +19,13 @@ public:
     bool running() const { return m_running; }
     double fps() const { return m_fps; }
     void setVolume(int pct) { m_vol = pct < 0 ? 0 : (pct > 100 ? 100 : pct); }   // 0..100
+    int cpuClock() const { return m_cpuClk; }
+    void setCpuClock(int v) {
+        if (v < 30) v = 30;
+        if (v > 60) v = 60;
+        m_cpuClk = v;
+        setVar("pcsx_rearmed_psxclock", QByteArray::number(v).constData());
+    }
     void setRgb16(bool on) {
         if (m_rgb16 == on) return;
         m_rgb16 = on;
@@ -41,10 +48,10 @@ public:
     static void pollCb();
     static int16_t inputCb(unsigned port, unsigned dev, unsigned idx, unsigned id);
 private:
-    Core() : m_running(false), m_fmt(RETRO_PIXEL_FORMAT_RGB565), m_fps(60.0), m_dirty(false), m_rgb16(false), m_frames(0), m_absCb(0), m_vol(100) { for(int i=0;i<16;i++) m_pad[i]=0; }
+    Core() : m_running(false), m_fmt(RETRO_PIXEL_FORMAT_RGB565), m_fps(60.0), m_dirty(false), m_rgb16(true), m_frames(0), m_absCb(0), m_vol(100), m_cpuClk(50) { for(int i=0;i<16;i++) m_pad[i]=0; }
     bool m_running; int m_fmt; double m_fps; bool m_dirty; bool m_rgb16;
     quint32 m_frames; QString m_stateName;
-    int m_vol; QByteArray m_abuf;
+    int m_vol; int m_cpuClk; QByteArray m_abuf;
     void (*m_absCb)(bool, unsigned, bool);                  // audio buffer status (agar auto-frameskip aktif)
     QImage m_frame; QByteArray m_sys, m_save;
     int m_pad[16];
