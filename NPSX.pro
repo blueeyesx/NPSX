@@ -6,7 +6,7 @@ TEMPLATE = app
 VERSION = 0.1.0
 
 symbian {
-    TARGET.UID3 = 0xE1A2B3C4            # ganti dgn UID dev/self-signed
+    TARGET.UID3 = 0xE6A7C921            # ganti dgn UID dev/self-signed
     TARGET.CAPABILITY += UserEnvironment
     TARGET.EPOCHEAPSIZE = 0x400000 0x10000000
     TARGET.EPOCSTACKSIZE = 0x14000
