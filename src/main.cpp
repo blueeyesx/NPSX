@@ -1,36 +1,105 @@
 #include <QApplication>
 #include <QStackedWidget>
+#include <QMessageBox>
+#include <QKeyEvent>
+#include <QEvent>
+
+#ifdef Q_OS_SYMBIAN
+#include <eikenv.h>
+#include <coemain.h>
+#include <w32std.h>
+#endif
+
 #include "coverflow.h"
 #include "emuwidget.h"
-#include "library.h"
+#include "core.h"
 
-class Shell : public QStackedWidget {
-    Q_OBJECT
-    CoverFlow* cf; EmuWidget* emu;
+class MainWindow : public QStackedWidget {
 public:
-    Shell() {
-        cf = new CoverFlow; emu = new EmuWidget; addWidget(cf); addWidget(emu);
-        cf->setGames(scanLibrary(QStringList() << "E:/PS1" << "F:/PS1" << "C:/Data/PS1"));
-        connect(cf, SIGNAL(launch(QString)), SLOT(play(QString)));
-        connect(cf, SIGNAL(quitRequested()), qApp, SLOT(quit()));
-        connect(emu, SIGNAL(exited()), SLOT(back()));
-        setCurrentWidget(cf); cf->setFocus();
-    }
-private slots:
-    void play(const QString& p) { setCurrentWidget(emu); if (!emu->start(p)) back(); }
-    void back() { setCurrentWidget(cf); cf->setFocus(); }
-};
-#include "main.moc"
+    MainWindow(QWidget* parent = 0) : QStackedWidget(parent) {
+        setAttribute(Qt::WA_OpaquePaintEvent, true);
+        setAttribute(Qt::WA_NoSystemBackground, true);
+        setAutoFillBackground(false);
+        setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
+        setStyleSheet("QStackedWidget { background-color: #000000; }");
 
-int main(int argc, char** argv) {
-    QApplication a(argc, argv);
-    a.setApplicationName("NPSX"); a.setOrganizationName("NRetro");
-    Shell s;
-#ifdef SYMBIAN_BUILD
-    s.setAttribute(Qt::WA_LockLandscapeOrientation, true);
-    s.showFullScreen();
-#else
-    s.resize(640, 360); s.show();
+        m_coverFlow = new CoverFlow(this);
+        m_emuWidget = new EmuWidget(this);
+
+        addWidget(m_coverFlow);
+        addWidget(m_emuWidget);
+        setCurrentWidget(m_coverFlow);
+
+        connect(m_coverFlow, SIGNAL(gameSelected(QString)), this, SLOT(launchGame(QString)));
+        connect(m_emuWidget, SIGNAL(exitToMenu()), this, SLOT(returnToMenu()));
+    }
+
+    void forceSymbianFullScreen() {
+        setWindowState((windowState() & ~Qt::WindowMinimized) | Qt::WindowFullScreen);
+        showFullScreen();
+        raise();
+        activateWindow();
+#ifdef Q_OS_SYMBIAN
+        if (winId()) {
+            RWindow* rw = static_cast<RWindow*>(winId()->DrawableWindow());
+            if (rw) {
+                rw->SetExtent(TPoint(0, 0), TSize(640, 480));
+                rw->SetNonFading(ETrue);
+            }
+        }
 #endif
-    return a.exec();
+    }
+
+protected:
+    void showEvent(QShowEvent* e) {
+        QStackedWidget::showEvent(e);
+        forceSymbianFullScreen();
+    }
+
+    void changeEvent(QEvent* e) {
+        QStackedWidget::changeEvent(e);
+        if (e->type() == QEvent::ActivationChange && isActiveWindow()) {
+            forceSymbianFullScreen();
+        }
+    }
+
+    void paintEvent(QPaintEvent*) {
+        QPainter p(this);
+        p.setCompositionMode(QPainter::CompositionMode_Source);
+        p.fillRect(rect(), Qt::black);
+    }
+
+private slots:
+    void launchGame(const QString& romPath) {
+        setCurrentWidget(m_emuWidget);
+        forceSymbianFullScreen();
+        if (!m_emuWidget->start(romPath)) {
+            setCurrentWidget(m_coverFlow);
+            forceSymbianFullScreen();
+            QMessageBox::warning(this, "NPSX", "Gagal memuat ROM/ISO game.");
+            forceSymbianFullScreen();
+        }
+    }
+
+    void returnToMenu() {
+        setCurrentWidget(m_coverFlow);
+        m_coverFlow->setFocus();
+        forceSymbianFullScreen();
+    }
+
+private:
+    CoverFlow* m_coverFlow;
+    EmuWidget* m_emuWidget;
+};
+
+int main(int argc, char* argv[]) {
+    QApplication app(argc, argv);
+    app.setApplicationName("NPSX");
+    app.setOrganizationName("NRetro");
+
+    MainWindow w;
+    w.setGeometry(0, 0, 640, 480);
+    w.forceSymbianFullScreen();
+
+    return app.exec();
 }
