@@ -211,7 +211,7 @@ jobs:
         if: steps.cache-core.outputs.cache-hit != 'true'
         run: |
           $ErrorActionPreference = "Stop"
-          git -C vendor/pcsx_rearmed submodule update --init --depth 1 deps/libretro-common
+          git -C vendor/pcsx_rearmed submodule update --init --depth 1 deps/libretro-common deps/libchdr
           @'
           from pathlib import Path
 
@@ -258,12 +258,25 @@ jobs:
             }
           }
 
+          # Cari header privat Symbian (lokasinya beda antar SDK) dan tambahkan ke include path
+          $extraDirs = @()
+          $priv = Get-ChildItem "$sdk/epoc32/include" -Recurse -Filter e32def_private.h -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($priv) { $extraDirs += $priv.DirectoryName } else { Write-Host "PERINGATAN: e32def_private.h tidak ditemukan di SDK" }
+          foreach ($d in @("platform", "platform/mw", "mw", "app")) {
+            if (Test-Path "$sdk/epoc32/include/$d") { $extraDirs += "$sdk/epoc32/include/$d" }
+          }
+          $extra = (($extraDirs | Select-Object -Unique) | ForEach-Object { "-isystem " + ($_ -replace '\\','/') }) -join ' '
+          Write-Host "SYMBIAN_EXTRA_INC = $extra"
+          Write-Host "--- epoc32/include/variant ---"
+          Get-ChildItem "$sdk/epoc32/include/variant" -Filter *.hrh -ErrorAction SilentlyContinue | Select-Object -First 15 -ExpandProperty Name | Write-Host
+
           # GCCE 4.6.3 di Windows terkadang mengalami segfault acak; ulangi hingga 3x agar make melanjutkan dari objek terakhir
           $ok = $false
           for ($try = 1; $try -le 3; $try++) {
             Write-Host "=== Build PCSX-ReARMed core (percobaan $try) ==="
             & $gnuMake -k -f Makefile.libretro platform=symbian -j4 `
               SYMBIAN_SDK=$sdk NPSX_COMPAT=$compat `
+              "SYMBIAN_EXTRA_INC=$extra" `
               CC=arm-none-symbianelf-gcc `
               CXX=arm-none-symbianelf-g++ `
               AR=arm-none-symbianelf-ar `
