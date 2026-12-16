@@ -4,6 +4,9 @@ TARGET = NPSX
 QT += core gui multimedia
 
 INCLUDEPATH += src
+exists(core): INCLUDEPATH += core
+exists(core/frontend/libretro): INCLUDEPATH += core/frontend/libretro
+exists(core/include): INCLUDEPATH += core/include
 
 SOURCES += src/main.cpp \
            src/core.cpp \
@@ -16,7 +19,8 @@ HEADERS += src/core.h \
            src/coverflow.h \
            src/filters.h
 
-LIBS += $$PWD/pcsx_rearmed_libretro_symbian.a
+exists(src/library.cpp): SOURCES += src/library.cpp
+exists(src/library.h): HEADERS += src/library.h
 
 symbian {
     TARGET.UID3 = 0xE4E50581
@@ -24,9 +28,7 @@ symbian {
     TARGET.EPOCHEAPSIZE = 0x400000 0x4000000
     TARGET.EPOCSTACKSIZE = 0x14000
 
-    # Sesuaikan nama file ikon SVG jika berbeda di repositori Anda
-    # ICON = npsx.svg
-
-    QMAKE_CFLAGS_RELEASE += -O3 -fno-strict-aliasing
-    QMAKE_CXXFLAGS_RELEASE += -O3 -fno-strict-aliasing
+    ICON = icon.svg
+    LIBS += -lpcsx_rearmed_libretro_symbian
+    MMP_RULES += "OPTION GCCE -O3 -fno-strict-aliasing"
 }
