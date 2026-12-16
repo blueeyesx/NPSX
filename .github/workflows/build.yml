@@ -33,7 +33,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: C:\QtSDK
-          key: qtsdk-1.2.1-symbian3-win-v1
+          key: qtsdk-1.2.1-symbian3-win-v2
 
       - name: Cache GCCE
         id: cache-gcce
@@ -126,7 +126,7 @@ jobs:
           }
 
           # Bersihkan sisa arsip SDK lama agar cache ringkas
-          Get-ChildItem -Path "$dest\Symbian" -maxdepth 2 -File -Filter *.7z -ErrorAction SilentlyContinue | Remove-Item -Force
+          Get-ChildItem -Path "$dest\Symbian" -Recurse -File -Filter *.7z -ErrorAction SilentlyContinue | Remove-Item -Force
           Remove-Item $installer -Force -ErrorAction SilentlyContinue
 
       - name: Configure Qt Symbian SDK junctions and tools
@@ -150,8 +150,17 @@ jobs:
 
           $mwLink = Join-Path $sdkDir "epoc32\include\mw"
           $incDir = Join-Path $sdkDir "include"
-          if (-not (Test-Path $mwLink) -and (Test-Path $incDir)) {
-            New-Item -ItemType Junction -Path $mwLink -Target $incDir | Out-Null
+          if (Test-Path $incDir) {
+            if (Test-Path $mwLink) {
+              $item = Get-Item $mwLink -Force
+              if (-not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                Copy-Item -Path "$mwLink\*" -Destination $incDir -Recurse -Force -ErrorAction SilentlyContinue
+                Remove-Item -Path $mwLink -Recurse -Force
+              }
+            }
+            if (-not (Test-Path $mwLink)) {
+              New-Item -ItemType Junction -Path $mwLink -Target $incDir | Out-Null
+            }
           }
 
           # Salin moc, uic, rcc, lrelease ke epoc32\tools jika belum ada
@@ -210,13 +219,14 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $gcceBin = (Get-ChildItem -Path "C:\gcce" -Recurse -File -Filter arm-none-symbianelf-gcc.exe | Select-Object -First 1).DirectoryName
-          $env:PATH = "$gcceBin;C:\Program Files\Git\usr\bin;$env:PATH"
+          $env:PATH = "$gcceBin;C:\Program Files\Git\usr\bin;C:\QtSDK\mingw\bin;$env:PATH"
+          $gnuMake = if (Get-Command make.exe -ErrorAction SilentlyContinue) { "make" } else { "mingw32-make" }
 
           # GCCE 4.6.3 di Windows terkadang mengalami segfault acak; ulangi hingga 3x agar make melanjutkan dari objek terakhir
           $ok = $false
           for ($try = 1; $try -le 3; $try++) {
             Write-Host "=== Build PCSX-ReARMed core (percobaan $try) ==="
-            make -f Makefile.libretro platform=symbian -j4 `
+            & $gnuMake -f Makefile.libretro platform=symbian -j4 `
               CC=arm-none-symbianelf-gcc `
               CXX=arm-none-symbianelf-g++ `
               AR=arm-none-symbianelf-ar `
@@ -270,6 +280,9 @@ jobs:
           $makeCmd = if (Get-Command mingw32-make.exe -ErrorAction SilentlyContinue) { "mingw32-make" } else { "make" }
           & $makeCmd release-gcce
           if ($LASTEXITCODE -ne 0) { throw "Kompilasi release-gcce gagal" }
+
+          $exePath = Join-Path $sdkDir "epoc32\release\gcce\urel\NPSX.exe"
+          if (-not (Test-Path $exePath)) { throw "NPSX.exe tidak terbentuk, periksa log kompilasi di atas" }
 
           # Pastikan .pkg menerima Qt 4.7.x bawaan Nokia E6 Symbian Anna (tidak memaksa 4.7.4)
           Get-ChildItem -Path "C:\NPSX" -Filter *.pkg | ForEach-Object {
