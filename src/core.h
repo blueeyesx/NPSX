@@ -22,7 +22,7 @@ public:
     int cpuClock() const { return m_cpuClk; }
     void setCpuClock(int v) {
         if (v < 30) v = 30;
-        if (v > 60) v = 60;
+        if (v > 175) v = 175;
         m_cpuClk = v;
         setVar("pcsx_rearmed_psxclock", QByteArray::number(v).constData());
     }

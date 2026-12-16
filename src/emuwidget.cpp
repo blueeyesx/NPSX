@@ -25,6 +25,18 @@ enum { SYM_TRI = 0, SYM_CIRCLE, SYM_CROSS, SYM_SQUARE };
 
 static const qreal PADOP[4] = { 0.25, 0.40, 0.55, 0.75 };
 static const char* GROUPNAME[G_COUNT] = { "D-Pad", "Aksi", "L1", "R1", "Select", "MENU", "PAD", "L2", "Start", "R2" };
+static const int NCPUCLK = 14;
+static const int CPUCLKS[NCPUCLK] = { 35, 40, 45, 50, 57, 58, 64, 70, 78, 88, 100, 117, 140, 175 };
+
+static int stepCpuClock(int cur, int dir) {
+    int idx = 0, bestDiff = 9999;
+    for (int i = 0; i < NCPUCLK; ++i) {
+        int d = cur - CPUCLKS[i];
+        if (d < 0) d = -d;
+        if (d < bestDiff) { bestDiff = d; idx = i; }
+    }
+    return CPUCLKS[(idx + dir + NCPUCLK) % NCPUCLK];
+}
 
 // Aksi yang bisa di-mapping ke tombol fisik
 struct Act { const char* name; unsigned id; };
@@ -130,7 +142,7 @@ void EmuWidget::loadSettings() {
     if (m_vol > 100) m_vol = 100;
     if (m_padSize < 0 || m_padSize > 2) m_padSize = 1;
     if (m_padOpIdx < 0 || m_padOpIdx > 3) m_padOpIdx = 1;
-    if (clk < 30 || clk > 60) clk = 50;
+    if (clk < 30 || clk > 175) clk = 50;
     Core::get().setCpuClock(clk);
 }
 
@@ -624,12 +636,7 @@ void EmuWidget::activate(int id) {
     case MI_FPS:    m_showFps = !m_showFps; m_fpsT = 0; m_pmFps = QPixmap(); break;
     case MI_BOOT:   m_bootlogo = !m_bootlogo; break;
     case MI_SKIP:   m_skip = (m_skip + 1) % 5; break;
-    case MI_CLOCK: {
-        int c = Core::get().cpuClock();
-        int next = (c < 35) ? 35 : (c < 40 ? 40 : (c < 45 ? 45 : (c < 50 ? 50 : (c < 57 ? 57 : 35))));
-        Core::get().setCpuClock(next);
-        break;
-    }
+    case MI_CLOCK:  Core::get().setCpuClock(stepCpuClock(Core::get().cpuClock(), 1)); break;
     case MI_EXIT:   saveSettings(); stop(); emit exited(); return;
     }
     applySettings();
@@ -971,6 +978,9 @@ void EmuWidget::navStep(int k) {
         } else if (id == MI_VOL) {
             m_vol = qBound(0, m_vol + (k == Qt::Key_Right ? 10 : -10), 100);
             applySettings(); saveSettings();
+        } else if (id == MI_CLOCK) {
+            Core::get().setCpuClock(stepCpuClock(Core::get().cpuClock(), k == Qt::Key_Right ? 1 : -1));
+            applySettings(); saveSettings();
         }
     }
     update();
@@ -983,7 +993,7 @@ void EmuWidget::navTick() {
     }
     bool horiz = (m_navKey == Qt::Key_Left || m_navKey == Qt::Key_Right);
     int id = (m_sel >= 0 && m_sel < n) ? m_items[m_sel].id : -1;
-    if (horiz && !(m_page != 2 && id == MI_VOL)) { m_navT.stop(); m_navKey = 0; return; }
+    if (horiz && !(m_page != 2 && (id == MI_VOL || id == MI_CLOCK))) { m_navT.stop(); m_navKey = 0; return; }
     m_navT.setInterval(55);
     navStep(m_navKey);
 }
