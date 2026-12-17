@@ -41,7 +41,8 @@ void npsx_jit_free(void*) {}
 // Kembalikan `target` bila terjangkau dari instruksi di `from`, selain itu alamat veneer-nya.
 const void* npsx_veneer(const void* target, const void* from)
 {
-    if (!target || !g_base) return target;
+    // 0..2 = penanda "ditambal nanti" milik genjmp, jangan dibuatkan veneer
+    if ((TUint32)target < 3 || !g_base) return target;
     TInt32 diff = (TInt32)((TUint32)target - (TUint32)from - 8u);
     if (diff >= -33554432 && diff < 33554432) return target;
 
