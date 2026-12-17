@@ -9,7 +9,7 @@ symbian {
     TARGET.UID3 = 0xE6A7C921            # ganti dgn UID dev/self-signed
     TARGET.CAPABILITY += UserEnvironment
     TARGET.EPOCHEAPSIZE = 0x400000 0x10000000
-    TARGET.EPOCSTACKSIZE = 0x14000
+    TARGET.EPOCSTACKSIZE = 0x100000   # dynarec: compile_state (~64 KB) + pass* ada di stack
     DEFINES += SYMBIAN_BUILD
 
     # Optimasi spesifik arsitektur ARM1176JZF-S + hardware VFP Nokia E6
