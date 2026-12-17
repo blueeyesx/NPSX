@@ -12,6 +12,8 @@ const int KBlock  = 4096;    // ~23 ms stereo 44,1 kHz
 const int KSlots  = 4;       // blok yang sedang disalin perangkat
 const int KAheadMs = 140;    // batas audio yang sudah diserahkan tapi belum terdengar
 const int KPrime  = 3;       // blok minimum sebelum mulai / mulai lagi
+const int KTargetMs = 100;   // isi antrean yang dijaga oleh rate control
+const int KMaxStretch = 25;  // batas peregangan/pemampatan, persen (pitch turun/naik paling banyak segini)
 
 class NpsxAudio : public MMdaAudioOutputStreamCallback
 {
@@ -20,13 +22,21 @@ public:
     TMdaAudioDataSettings settings;
     HBufC8* slot[KSlots];
     bool busy[KSlots];
-    unsigned char ring[KRing];
+    unsigned ring32[KRing / 4];   // unsigned agar rata 4 byte (akses short aman di ARM)
+    unsigned char* ring() { return (unsigned char*)ring32; }
     int head, used, rate, underruns, dropped;
     bool ready, priming, closing;
     TUint32 playEnd;   // perkiraan waktu (ms) saat semua audio yang diserahkan selesai diputar
+    // Dynamic rate control: resampler linear yang rasionya mengikuti isi antrean, sehingga kecepatan
+    // audio mengikuti kecepatan emulasi sebenarnya (bukan 60 FPS tetap). Tidak ada celah = tidak kresek.
+    int prevL, prevR;     // frame input sebelumnya (untuk interpolasi)
+    unsigned pos;         // posisi pecahan 16.16 di antara prev dan frame input berikutnya
+    int fillSm;           // isi antrean (ms) yang sudah dihaluskan
+    unsigned step;        // 16.16: berapa frame input per 1 frame output (65536 = kecepatan normal)
 
     NpsxAudio() : stream(0), head(0), used(0), rate(44100), underruns(0), dropped(0),
-                  ready(false), priming(true), closing(false), playEnd(0)
+                  ready(false), priming(true), closing(false), playEnd(0),
+                  prevL(0), prevR(0), pos(0), fillSm(KTargetMs), step(65536)
     { for (int i = 0; i < KSlots; i++) { slot[i] = 0; busy[i] = false; } }
 
     int inFlight() const { int n = 0; for (int i = 0; i < KSlots; i++) n += busy[i] ? 1 : 0; return n; }
@@ -48,8 +58,8 @@ public:
             p.SetLength(KBlock);
             TUint8* out = const_cast<TUint8*>(p.Ptr());
             int first = KRing - head; if (first > KBlock) first = KBlock;
-            memcpy(out, ring + head, first);
-            memcpy(out + first, ring, KBlock - first);
+            memcpy(out, ring() + head, first);
+            memcpy(out + first, ring(), KBlock - first);
             head = (head + KBlock) % KRing;
             used -= KBlock;
             busy[i] = true;
@@ -58,16 +68,36 @@ public:
         }
     }
 
+    int fillMs() const { return aheadMs() + used * 250 / rate; }
+
     void push(const void* data, int bytes)
     {
-        int room = (KRing - used) & ~3;
-        if (bytes > room) { dropped++; bytes = room; }
-        const unsigned char* src = (const unsigned char*)data;
-        int tail = (head + used) % KRing;
-        int first = KRing - tail; if (first > bytes) first = bytes;
-        memcpy(ring + tail, src, first);
-        memcpy(ring, src + first, bytes - first);
-        used += bytes;
+        const short* in = (const short*)data;
+        const int frames = bytes / 4;
+
+        // P-controller pada isi antrean: antrean menipis -> output diregangkan (step < 1), menggemuk -> dimampatkan.
+        fillSm += (fillMs() - fillSm) / 4;
+        int err = fillSm - KTargetMs;                         // ms
+        int dev = err * 131;                                  // 0,2% per ms, dalam satuan 1/65536
+        const int lim = 65536 * KMaxStretch / 100;
+        if (dev > lim) dev = lim; else if (dev < -lim) dev = -lim;
+        step = (unsigned)(65536 + dev);
+
+        for (int f = 0; f < frames; f++) {
+            const int curL = in[f * 2], curR = in[f * 2 + 1];
+            while (pos < 65536) {
+                if (KRing - used < 4) { dropped++; pos = 65536; break; }
+                const int oL = prevL + (int)(((long long)(curL - prevL) * (int)pos) >> 16);
+                const int oR = prevR + (int)(((long long)(curR - prevR) * (int)pos) >> 16);
+                int tail = (head + used) % KRing;
+                short* d = (short*)(ring() + tail);              // tail selalu kelipatan 4, tidak melewati batas ring
+                d[0] = (short)oL; d[1] = (short)oR;
+                used += 4;
+                pos += step;
+            }
+            pos -= 65536;
+            prevL = curL; prevR = curR;
+        }
         pump();
     }
 
@@ -140,7 +170,8 @@ void npsx_audio_write(const void* data, int bytes) { if (g_a) g_a->push(data, by
 int npsx_audio_fill()
 {
     if (!g_a) return 0;
-    int ms = g_a->aheadMs() + g_a->used * 250 / g_a->rate;
+    int ms = g_a->fillMs();
+    if (g_a->step < 65536 - 65536 * 2 / 100 && ms > 25) ms = 25;   // emulasi lambat -> minta frameskip
     return ms > 100 ? 100 : ms;
 }
 
