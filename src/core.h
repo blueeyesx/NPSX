@@ -21,7 +21,7 @@ public:
     void setVolume(int pct) { m_vol = pct < 0 ? 0 : (pct > 400 ? 400 : pct); }   // 0..400 (>100 = penguat)
     int cpuClock() const { return m_cpuClk; }
     void setCpuClock(int v) {
-        if (v < 30) v = 30;
+        if (v < 1) v = 1;
         if (v > 175) v = 175;
         m_cpuClk = v;
         setVar("pcsx_rearmed_psxclock", QByteArray::number(v).constData());
@@ -55,7 +55,7 @@ public:
     static void pollCb();
     static int16_t inputCb(unsigned port, unsigned dev, unsigned idx, unsigned id);
 private:
-    Core() : m_running(false), m_fmt(RETRO_PIXEL_FORMAT_RGB565), m_fps(60.0), m_dirty(false), m_rgb16(true), m_raw(false), m_frames(0), m_absCb(0), m_vol(200), m_cpuClk(50), m_dynarec(false), m_drcGuard(false), m_drcCrashed(false), m_okFrames(0) { for(int i=0;i<16;i++) m_pad[i]=0; }
+    Core() : m_running(false), m_fmt(RETRO_PIXEL_FORMAT_RGB565), m_fps(60.0), m_dirty(false), m_rgb16(true), m_raw(false), m_frames(0), m_absCb(0), m_vol(50), m_cpuClk(50), m_dynarec(false), m_drcGuard(false), m_drcCrashed(false), m_okFrames(0) { for(int i=0;i<16;i++) m_pad[i]=0; }
     bool m_running; int m_fmt; double m_fps; bool m_dirty; bool m_rgb16; bool m_raw;
     quint32 m_frames; QString m_stateName;
     int m_vol; int m_cpuClk; bool m_dynarec; bool m_drcGuard; bool m_drcCrashed; int m_okFrames;

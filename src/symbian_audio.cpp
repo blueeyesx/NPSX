@@ -9,7 +9,8 @@ namespace {
 
 const int KRing   = 32768;   // antrean PCM
 const int KBlock  = 4096;    // ~23 ms stereo 44,1 kHz
-const int KSlots  = 3;       // blok yang sedang dipegang perangkat
+const int KSlots  = 4;       // blok yang sedang disalin perangkat
+const int KAheadMs = 140;    // batas audio yang sudah diserahkan tapi belum terdengar
 const int KPrime  = 3;       // blok minimum sebelum mulai / mulai lagi
 
 class NpsxAudio : public MMdaAudioOutputStreamCallback
@@ -22,12 +23,17 @@ public:
     unsigned char ring[KRing];
     int head, used, rate, underruns, dropped;
     bool ready, priming, closing;
+    TUint32 playEnd;   // perkiraan waktu (ms) saat semua audio yang diserahkan selesai diputar
 
     NpsxAudio() : stream(0), head(0), used(0), rate(44100), underruns(0), dropped(0),
-                  ready(false), priming(true), closing(false)
+                  ready(false), priming(true), closing(false), playEnd(0)
     { for (int i = 0; i < KSlots; i++) { slot[i] = 0; busy[i] = false; } }
 
     int inFlight() const { int n = 0; for (int i = 0; i < KSlots; i++) n += busy[i] ? 1 : 0; return n; }
+
+    static TUint32 nowMs() { return User::NTickCount(); }
+    int blockMs() const { return KBlock * 250 / rate; }
+    int aheadMs() const { TInt32 d = (TInt32)(playEnd - nowMs()); return d > 0 ? d : 0; }
 
     void pump()
     {
@@ -36,7 +42,7 @@ public:
             if (used < KPrime * KBlock) return;
             priming = false;
         }
-        for (int i = 0; i < KSlots && used >= KBlock; i++) {
+        for (int i = 0; i < KSlots && used >= KBlock && aheadMs() < KAheadMs; i++) {
             if (busy[i]) continue;
             TPtr8 p = slot[i]->Des();
             p.SetLength(KBlock);
@@ -47,6 +53,7 @@ public:
             head = (head + KBlock) % KRing;
             used -= KBlock;
             busy[i] = true;
+            playEnd = nowMs() + aheadMs() + blockMs();
             stream->WriteL(*slot[i]);
         }
     }
@@ -81,7 +88,7 @@ public:
         for (int i = 0; i < KSlots; i++)
             if (slot[i] && slot[i]->Ptr() == aBuffer.Ptr()) busy[i] = false;
         if (aError == KErrNone) {
-            if (!priming && used < KBlock && inFlight() == 0) { priming = true; underruns++; }
+            // "Copied" bukan berarti sudah habis diputar; kosong sungguhan dilaporkan PlayComplete.
             pump();
         }
     }
@@ -92,6 +99,7 @@ public:
         if (aError == KErrUnderflow) underruns++;
         for (int i = 0; i < KSlots; i++) busy[i] = false;
         priming = true;
+        playEnd = nowMs();
     }
 };
 
@@ -128,12 +136,12 @@ int npsx_audio_open(int rate)
 
 void npsx_audio_write(const void* data, int bytes) { if (g_a) g_a->push(data, bytes); }
 
-// isi antrean 0..100 (100 = sekitar 93 ms atau lebih), untuk auto-frameskip
+// isi antrean 0..100 (100 = 100 ms atau lebih, termasuk yang sudah di perangkat), untuk auto-frameskip
 int npsx_audio_fill()
 {
     if (!g_a) return 0;
-    int pct = (g_a->used + g_a->inFlight() * KBlock) * 100 / 16384;
-    return pct > 100 ? 100 : pct;
+    int ms = g_a->aheadMs() + g_a->used * 250 / g_a->rate;
+    return ms > 100 ? 100 : ms;
 }
 
 void npsx_audio_stats(int* underruns, int* dropped)

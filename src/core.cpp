@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include <QIODevice>
+#include <QTime>
 // Log ke E:\PS1\npsx.log (di-flush tiap baris, supaya tetap ada walau aplikasi crash)
 static FILE* g_log = 0;
 static void logOpen() { if (g_log) fclose(g_log); g_log = fopen("E:/PS1/npsx.log", "w"); }
@@ -283,7 +284,10 @@ void Core::runFrame() {
     static unsigned s_n = 0;                        // catatan audio tiap ~10 detik
     if (++s_n % 600 == 0) {
         int u = 0, x = 0; npsx_audio_stats(&u, &x);
-        logPrint("audio: kosong=%d penuh=%d gain=%d%%", u, x, g_gain * 100 / 256);
+        static QTime s_t;
+        const int ms = s_t.isNull() ? 0 : s_t.restart();
+        if (!ms) s_t.start();
+        logPrint("audio: kosong=%d penuh=%d gain=%d%% fps=%d", u, x, g_gain * 100 / 256, ms > 0 ? 600000 / ms : 0);
     }
     if (m_drcGuard && ++m_okFrames >= 180) {       // 180 frame lolos -> dynarec dianggap aman
         QFile::remove(guardPath()); m_drcGuard = false; logPrint("180 frame OK, guard dihapus");

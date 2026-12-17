@@ -15,7 +15,7 @@
 enum {
     MI_RESUME = 0, MI_SAVE, MI_LOAD, MI_SLOT, MI_VIDEO, MI_AUDIO, MI_CONTROLS, MI_EXIT,  // halaman 0: Menu
     MI_VIEW, MI_CLOCK, MI_DRC, MI_SKIP, MI_FASTGPU, MI_FPS, MI_BOOT, MI_LIGHT, MI_BLEND, MI_FILTER, MI_BACK, // halaman 1: Video
-    MI_VOL,                                                                               // halaman 2: Audio
+    MI_VOL, MI_VOLP,                                                                             // halaman 2: Audio
     MI_KEYS, MI_PADMENU,                                                                  // halaman 3: Atur tombol
     MI_KEYRESET,                                                                          // halaman 4: Atur tombol fisik
     MI_PADON, MI_PADSIZE, MI_PADOP, MI_PADEDIT, MI_PADRESET,                              // halaman 5: Atur tombol layar
@@ -28,8 +28,8 @@ enum { SYM_TRI = 0, SYM_CIRCLE, SYM_CROSS, SYM_SQUARE };
 
 static const qreal PADOP[4] = { 0.25, 0.40, 0.55, 0.75 };
 static const char* GROUPNAME[G_COUNT] = { "D-Pad", "Aksi", "L1", "R1", "Select", "MENU", "PAD", "L2", "Start", "R2" };
-static const int NCPUCLK = 14;
-static const int CPUCLKS[NCPUCLK] = { 35, 40, 45, 50, 57, 58, 64, 70, 78, 88, 100, 117, 140, 175 };
+static const int NCPUCLK = 21;
+static const int CPUCLKS[NCPUCLK] = { 1, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 57, 58, 64, 70, 78, 88, 100, 117, 140, 175 };
 
 static int stepCpuClock(int cur, int dir) {
     int idx = 0, bestDiff = 9999;
@@ -103,9 +103,16 @@ static QFont pxFont(int px, bool bold) {
     return f;
 }
 
+// Langkah volume: 0..10 per 1%, lalu 15..400 per 5%
+static int stepVol(int v, int dir) {
+    if (dir > 0) v = v < 10 ? v + 1 : (v / 5 + 1) * 5;
+    else         v = v <= 10 ? v - 1 : ((v + 4) / 5 - 1) * 5;
+    return qBound(0, v, 400);
+}
+
 EmuWidget::EmuWidget(QWidget* p) : QWidget(p), m_next(0), m_showPad(true), m_menuOpen(false),
     m_touchSeen(false), m_sel(0), m_page(0), m_waitAct(-1), m_light(true), m_blend(false), m_fastGpu(true), m_showFps(false),
-    m_bootlogo(true), m_skip(0), m_slot(1), m_view(0), m_vol(200), m_filter(0), m_fimgFc(0), m_fimgEff(-1), m_padSize(1), m_padOpIdx(1),
+    m_bootlogo(true), m_skip(0), m_slot(1), m_view(0), m_vol(50), m_filter(0), m_fimgFc(0), m_fimgEff(-1), m_padSize(1), m_padOpIdx(1),
     m_editing(false), m_dragGrp(-1), m_lastFc(0), m_navKey(0) {
     m_fpsRun = m_fpsDraw = 0; m_fpsT = 0;
     setAttribute(Qt::WA_AcceptTouchEvents);
@@ -128,7 +135,7 @@ void EmuWidget::loadSettings() {
     m_showPad  = s.value("pad", true).toBool();
     m_slot     = s.value("slot", 1).toInt();
     m_view     = s.value("view", 0).toInt();
-    m_vol      = s.value("vol2", 200).toInt();
+    m_vol      = s.value("vol2", 50).toInt();
     if (s.contains("filter2")) {
         m_filter = s.value("filter2", 0).toInt();
     } else {                                            // pengaturan versi lama: urutan filter sudah berubah
@@ -503,7 +510,7 @@ void EmuWidget::layoutMenu() {
     } else if (m_page == 1) {
         ids << MI_VIEW << MI_FILTER << MI_CLOCK << MI_DRC << MI_SKIP << MI_FASTGPU << MI_FPS << MI_BOOT << MI_LIGHT << MI_BLEND << MI_BACK;
     } else if (m_page == 2) {
-        ids << MI_VOL << MI_BACK;
+        ids << MI_VOLP << MI_VOL << MI_BACK;
     } else if (m_page == 3) {
         ids << MI_KEYS << MI_PADMENU << MI_BACK;
     } else if (m_page == 4) {
@@ -562,6 +569,7 @@ QString EmuWidget::itemText(int id) const {
     case MI_LIGHT:    return QString("Pencahayaan warna: ") + (m_light ? "ON" : "OFF");
     case MI_BLEND:    return QString("Transparansi (blending): ") + (m_blend ? "ON" : "OFF");
     case MI_VOL:      return QString("Volume: ") + QString::number(m_vol) + "%";
+    case MI_VOLP:     return QString("Tingkat suara: ") + (m_vol == 0 ? "Mati" : m_vol == 10 ? "Kecil" : m_vol == 25 ? "Sedang" : m_vol == 50 ? "Tinggi" : "Manual");
     case MI_KEYS:     return "Atur tombol fisik  >";
     case MI_PADMENU:  return "Atur tombol layar  >";
     case MI_PADON:    return QString("Tombol layar: ") + (m_showPad ? "ON" : "OFF");
@@ -656,7 +664,8 @@ void EmuWidget::activate(int id) {
     case MI_PADON:    m_showPad = !m_showPad; if (!m_showPad) releaseAll(); break;
     case MI_PADSIZE:  m_padSize = (m_padSize + 1) % 3; layoutButtons(); buildPadPixmaps(); break;
     case MI_PADOP:    m_padOpIdx = (m_padOpIdx + 1) % 4; break;
-    case MI_VOL:      m_vol += 50; if (m_vol > 400) m_vol = 0; break;
+    case MI_VOL:      m_vol = m_vol >= 400 ? 0 : stepVol(m_vol, 1); break;
+    case MI_VOLP:     m_vol = m_vol < 10 ? 10 : m_vol < 25 ? 25 : m_vol < 50 ? 50 : 10; break;
     case MI_VIEW:     m_view = (m_view + 1) % 3; break;
     case MI_FILTER:   stepFilter(1); break;
     case MI_LIGHT:    m_light = !m_light; break;
@@ -1048,7 +1057,11 @@ void EmuWidget::navStep(int k) {
             m_sel = (m_sel + rows) % (rows * 2);
             if (m_sel >= n) m_sel = n - 1;
         } else if (id == MI_VOL) {
-            m_vol = qBound(0, m_vol + (k == Qt::Key_Right ? 50 : -50), 400);
+            m_vol = stepVol(m_vol, k == Qt::Key_Right ? 1 : -1);
+            applySettings(); saveSettings();
+        } else if (id == MI_VOLP) {            // kiri/kanan: Kecil 10% - Sedang 25% - Tinggi 50%
+            if (k == Qt::Key_Right) m_vol = m_vol < 10 ? 10 : m_vol < 25 ? 25 : 50;
+            else                    m_vol = m_vol > 50 ? 50 : m_vol > 25 ? 25 : 10;
             applySettings(); saveSettings();
         } else if (id == MI_CLOCK) {
             Core::get().setCpuClock(stepCpuClock(Core::get().cpuClock(), k == Qt::Key_Right ? 1 : -1));
