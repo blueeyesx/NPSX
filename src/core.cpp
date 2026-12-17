@@ -161,25 +161,38 @@ void Core::videoCb(const void* d, unsigned w, unsigned h, size_t pitch) {
 }
 
 void Core::audioCb(int16_t, int16_t) {}
+// Limiter halus: di bawah ambang suara diteruskan apa adanya, puncak di atasnya ditekan
+// bertahap (tidak dipotong mentah) sehingga penguatan >100% tidak pecah.
+static inline int16_t softClip(int x) {
+    const int T = 24576, R = 32767 - T;
+    if (x > T)       x = T + (int)(((qint64)(x - T) * R) / (x - T + R));
+    else if (x < -T) x = -T - (int)(((qint64)(-x - T) * R) / (-x - T + R));
+    return (int16_t)x;
+}
+
+// Kirim antrean ke perangkat sebanyak yang muat; sisanya disimpan (tidak dibuang).
+static void drainAudio(QByteArray& q) {
+    if (!g_aio || !g_ao || q.isEmpty()) return;
+    int n = qMin(g_ao->bytesFree(), q.size()) & ~3;   // kelipatan 1 frame stereo
+    if (n <= 0) return;
+    qint64 w = g_aio->write(q.constData(), n);
+    if (w > 0) q.remove(0, (int)w);
+}
+
 size_t Core::audioBatchCb(const int16_t* d, size_t frames) {
     Core& c = get();
-    int bytes = (int)(frames * 4);
-    if (g_aio && g_ao->bytesFree() >= bytes) {
-        if (c.m_vol >= 100) {
-            g_aio->write((const char*)d, bytes);
-        } else {
-            if (c.m_abuf.size() < bytes) c.m_abuf.resize(bytes);
-            if (c.m_vol <= 0) {
-                memset(c.m_abuf.data(), 0, bytes);
-            } else {
-                int v = c.m_vol * 256 / 100;
-                int16_t* o = (int16_t*)c.m_abuf.data();
-                size_t samples = frames * 2;
-                for (size_t i = 0; i < samples; i++) o[i] = (int16_t)((d[i] * v) >> 8);
-            }
-            g_aio->write(c.m_abuf.constData(), bytes);
-        }
-    }
+    if (!g_aio) return frames;
+    const int samples = (int)frames * 2;
+    const int old = c.m_abuf.size();
+    c.m_abuf.resize(old + samples * 2);
+    int16_t* o = (int16_t*)(c.m_abuf.data() + old);
+    const int v = c.m_vol * 256 / 100;
+    if (v == 256)     memcpy(o, d, samples * 2);
+    else if (v < 256) for (int i = 0; i < samples; i++) o[i] = (int16_t)((d[i] * v) >> 8);
+    else              for (int i = 0; i < samples; i++) o[i] = softClip((d[i] * v) >> 8);
+    const int KMax = 16384;                        // batas antrean (~93 ms) agar suara tidak telat
+    if (c.m_abuf.size() > KMax) c.m_abuf.remove(0, (c.m_abuf.size() - KMax) & ~3);
+    drainAudio(c.m_abuf);
     return frames;
 }
 void Core::pollCb() {}
@@ -234,7 +247,7 @@ bool Core::load(const QString& iso, const QString& sys, const QString& save) {
     defVar(c.m_vars, "pcsx_rearmed_frameskip_type", "auto");
     defVar(c.m_vars, "pcsx_rearmed_frameskip_threshold", "33");
     c.m_vars["pcsx_rearmed_spu_reverb"] = "disabled";
-    c.m_vars["pcsx_rearmed_spu_interpolation"] = "off";
+    c.m_vars["pcsx_rearmed_spu_interpolation"] = "gaussian";   // seperti PS1 asli, tidak kasar
     c.m_vars["pcsx_rearmed_dithering"] = "disabled";
     // Pencahayaan ON + fast_lighting agar warna rumput tetap hijau tetapi ringan di ARM11
     defVar(c.m_vars, "pcsx_rearmed_gpu_unai_lighting", "enabled");
@@ -260,6 +273,7 @@ bool Core::load(const QString& iso, const QString& sys, const QString& save) {
     QAudioFormat f; f.setFrequency((int)av.timing.sample_rate); f.setChannels(2); f.setSampleSize(16);
     f.setCodec("audio/pcm"); f.setByteOrder(QAudioFormat::LittleEndian); f.setSampleType(QAudioFormat::SignedInt);
     g_ao = new QAudioOutput(f); g_ao->setBufferSize(24576); g_aio = g_ao->start();
+    c.m_abuf.clear();
     logPrint("audio ok, mulai berjalan");
     m_running = true; return true;
 }
@@ -274,6 +288,7 @@ void Core::runFrame() {
         m_absCb(true, occ, occ < 30);
     }
     retro_run();
+    drainAudio(m_abuf);
     if (m_drcGuard && ++m_okFrames >= 180) {       // 180 frame lolos -> dynarec dianggap aman
         QFile::remove(guardPath()); m_drcGuard = false; logPrint("180 frame OK, guard dihapus");
     }

@@ -105,7 +105,7 @@ static QFont pxFont(int px, bool bold) {
 
 EmuWidget::EmuWidget(QWidget* p) : QWidget(p), m_next(0), m_showPad(true), m_menuOpen(false),
     m_touchSeen(false), m_sel(0), m_page(0), m_waitAct(-1), m_light(true), m_blend(false), m_fastGpu(true), m_showFps(false),
-    m_bootlogo(true), m_skip(0), m_slot(1), m_view(0), m_vol(100), m_filter(0), m_fimgFc(0), m_fimgEff(-1), m_padSize(1), m_padOpIdx(1),
+    m_bootlogo(true), m_skip(0), m_slot(1), m_view(0), m_vol(200), m_filter(0), m_fimgFc(0), m_fimgEff(-1), m_padSize(1), m_padOpIdx(1),
     m_editing(false), m_dragGrp(-1), m_lastFc(0), m_navKey(0) {
     m_fpsRun = m_fpsDraw = 0; m_fpsT = 0;
     setAttribute(Qt::WA_AcceptTouchEvents);
@@ -128,7 +128,7 @@ void EmuWidget::loadSettings() {
     m_showPad  = s.value("pad", true).toBool();
     m_slot     = s.value("slot", 1).toInt();
     m_view     = s.value("view", 0).toInt();
-    m_vol      = s.value("vol", 100).toInt();
+    m_vol      = s.value("vol2", 200).toInt();
     if (s.contains("filter2")) {
         m_filter = s.value("filter2", 0).toInt();
     } else {                                            // pengaturan versi lama: urutan filter sudah berubah
@@ -151,7 +151,7 @@ void EmuWidget::loadSettings() {
     if (m_view < 0 || m_view > 2) m_view = 0;
     if (m_filter < 0 || m_filter >= FLT_COUNT) m_filter = 0;
     if (m_vol < 0) m_vol = 0;
-    if (m_vol > 100) m_vol = 100;
+    if (m_vol > 400) m_vol = 400;
     if (m_padSize < 0 || m_padSize > 2) m_padSize = 1;
     if (m_padOpIdx < 0 || m_padOpIdx > 3) m_padOpIdx = 1;
     if (clk < 30 || clk > 175) clk = 50;
@@ -164,7 +164,7 @@ void EmuWidget::saveSettings() {
     s.setValue("light", m_light); s.setValue("blend", m_blend); s.setValue("fastgpu", m_fastGpu); s.setValue("showfps", m_showFps);
     s.setValue("bootlogo", m_bootlogo); s.setValue("skip", m_skip); s.setValue("cpuclk", Core::get().cpuClock()); s.setValue("drc2", Core::get().dynarec());
     s.setValue("pad", m_showPad); s.setValue("slot", m_slot); s.setValue("view", m_view);
-    s.setValue("vol", m_vol); s.setValue("filter2", m_filter); s.setValue("psz", m_padSize); s.setValue("pop", m_padOpIdx);
+    s.setValue("vol2", m_vol); s.setValue("filter2", m_filter); s.setValue("psz", m_padSize); s.setValue("pop", m_padOpIdx);
     for (int g = 0; g < G_COUNT; ++g) {
         s.setValue("off/" + QString::number(g) + "x", m_off[g].x());
         s.setValue("off/" + QString::number(g) + "y", m_off[g].y());
@@ -656,7 +656,7 @@ void EmuWidget::activate(int id) {
     case MI_PADON:    m_showPad = !m_showPad; if (!m_showPad) releaseAll(); break;
     case MI_PADSIZE:  m_padSize = (m_padSize + 1) % 3; layoutButtons(); buildPadPixmaps(); break;
     case MI_PADOP:    m_padOpIdx = (m_padOpIdx + 1) % 4; break;
-    case MI_VOL:      m_vol += 10; if (m_vol > 100) m_vol = 0; break;
+    case MI_VOL:      m_vol += 50; if (m_vol > 400) m_vol = 0; break;
     case MI_VIEW:     m_view = (m_view + 1) % 3; break;
     case MI_FILTER:   stepFilter(1); break;
     case MI_LIGHT:    m_light = !m_light; break;
@@ -1048,7 +1048,7 @@ void EmuWidget::navStep(int k) {
             m_sel = (m_sel + rows) % (rows * 2);
             if (m_sel >= n) m_sel = n - 1;
         } else if (id == MI_VOL) {
-            m_vol = qBound(0, m_vol + (k == Qt::Key_Right ? 10 : -10), 100);
+            m_vol = qBound(0, m_vol + (k == Qt::Key_Right ? 50 : -50), 400);
             applySettings(); saveSettings();
         } else if (id == MI_CLOCK) {
             Core::get().setCpuClock(stepCpuClock(Core::get().cpuClock(), k == Qt::Key_Right ? 1 : -1));
