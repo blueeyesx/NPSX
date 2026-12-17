@@ -49,7 +49,7 @@ jobs:
           path: |
             core/libpcsx_rearmed_libretro_symbian.a
             core/include/libretro.h
-          key: pcsx-rearmed-arm11-v1-${{ hashFiles('.git/modules/**/HEAD', 'vendor/pcsx_rearmed/.git', 'vendor/pcsx_rearmed/Makefile.libretro', 'patches/symbian-platform.patch.txt') }}
+          key: pcsx-rearmed-arm11-v2-${{ hashFiles('.git/modules/**/HEAD', 'vendor/pcsx_rearmed/.git', 'vendor/pcsx_rearmed/Makefile.libretro', 'patches/symbian-platform.patch.txt', 'patches/dynarec/patch_dynarec.py') }}
 
       - name: Download and extract Qt SDK 1.2.1 natively
         if: steps.cache-qtsdk.outputs.cache-hit != 'true'
@@ -238,6 +238,13 @@ jobs:
           print("Makefile.libretro berhasil diperbarui.")
           '@ | python -
 
+      - name: Patch new_dynarec (ari64) for Symbian RChunk
+        if: steps.cache-core.outputs.cache-hit != 'true'
+        run: |
+          $ErrorActionPreference = "Stop"
+          python patches/dynarec/patch_dynarec.py vendor/pcsx_rearmed
+          if ($LASTEXITCODE -ne 0) { throw "patch_dynarec.py gagal" }
+
       - name: Patch C++ sources for GCC 4.6 (designated initializers)
         if: steps.cache-core.outputs.cache-hit != 'true'
         run: |
@@ -301,7 +308,7 @@ jobs:
               AR=arm-none-symbianelf-ar `
               LD=arm-none-symbianelf-ld `
               OBJCOPY=arm-none-symbianelf-objcopy `
-              DYNAREC=0 PARTIAL_LINKING=1 GNU_LINKER=1 `
+              DYNAREC=ari64 PARTIAL_LINKING=1 GNU_LINKER=1 `
               HAVE_PHYSICAL_CDROM=0 USE_LIBRETRO_VFS=0 `
               USE_ASYNC_CDROM=0 USE_ASYNC_GPU=0 USE_ASYNC_SPU=0 `
               NDRC_THREAD=0 LIBPTHREAD= LIBDL= LIBM= `
