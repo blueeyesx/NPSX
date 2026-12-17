@@ -1,0 +1,30 @@
+name: Ambil source core
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/ambil-core.yml']
+
+jobs:
+  ambil:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          fetch-depth: 1
+
+      - name: Kemas source yang dibutuhkan untuk dynarec
+        run: |
+          git -C vendor/pcsx_rearmed rev-parse HEAD > commit-core.txt
+          zip -r core-src.zip commit-core.txt \
+            vendor/pcsx_rearmed/libpcsxcore \
+            vendor/pcsx_rearmed/frontend \
+            vendor/pcsx_rearmed/include \
+            vendor/pcsx_rearmed/Makefile \
+            vendor/pcsx_rearmed/Makefile.libretro
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core-src
+          path: core-src.zip
