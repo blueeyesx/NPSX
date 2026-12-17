@@ -18,7 +18,7 @@ else ifeq ($(platform), symbian)
 	CFLAGS += $(SYMBIAN_EXTRA_INC)
 	CFLAGS += -D__SYMBIAN32__ -D__GCCE__ -D__EPOC32__ -D__MARM__ -D__EABI__ -D__MARM_ARMV5__ -D__MARM_INTERWORK__
 	CFLAGS += -DARM11 -DNO_DYLIB -DHAVE_UNISTD_H
-	CFLAGS += -O3 -march=armv6k -mtune=arm1176jzf-s -mfloat-abi=soft -marm -mthumb-interwork
+	CFLAGS += -O3 -march=armv6k -mtune=arm1176jzf-s -mfloat-abi=softfp -mfpu=vfp -marm -mthumb-interwork
 	CFLAGS += -fno-strict-aliasing -fomit-frame-pointer -Wno-format
 	BUILTIN_GPU = unai
 	DYNAREC = 0
