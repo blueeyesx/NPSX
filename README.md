@@ -37,3 +37,10 @@ Belum pernah dijalankan: instalasi senyap Qt SDK (`.github/ci/qtsdk-install.qs`)
 - HQ2X/HQ4X: deteksi pola memakai ambang YUV ala hqx, tetapi aturan campurnya tulisan sendiri (bukan tabel 256 kasus asli); HQ4X = Scale2x lalu HQ 2x.
 - xBRZ: implementasi ulang dengan jarak warna bilangan bulat (hasil mirip, tidak persis bit-per-bit dengan xBRZ asli). FXAA: pendekatan CPU ringan tanpa pencarian ujung tepi.
 - Belum diukur di perangkat: HQ4X, xBRZ, SAI dan FXAA menambah beban CPU ARM11 per frame; pakai Frameskip bila FPS turun.
+
+## Audio: Time-stretch
+- Menu > Audio > Time-stretch (ON/OFF, kiri/kanan atau ketuk). Default ON.
+- Saat emulasi lebih lambat dari 60 FPS, antrean audio menipis dan memicu kresek. Rate control menjaga isi antrean ±100 ms dengan memperlambat/mempercepat output sedikit.
+- ON: WSOLA (`src/wsola.h`) — suara direntangkan tanpa mengubah nada, sambungan dicari di titik gelombang yang mirip lalu di-crossfade. Murni integer, ±1% CPU.
+- OFF: resampler linear — tanpa celah, tetapi nada ikut turun sedikit saat emulasi melambat.
+- Batas peregangan 25% (`KMaxStretch`). Di bawah ±45 FPS emulator terlalu lambat untuk ditutup audio saja; gunakan frameskip/Dynarec.
