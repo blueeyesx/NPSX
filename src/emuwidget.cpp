@@ -14,7 +14,7 @@
 // id item menu
 enum {
     MI_RESUME = 0, MI_SAVE, MI_LOAD, MI_SLOT, MI_VIDEO, MI_AUDIO, MI_CONTROLS, MI_EXIT,  // halaman 0: Menu
-    MI_VIEW, MI_CLOCK, MI_SKIP, MI_FASTGPU, MI_FPS, MI_BOOT, MI_LIGHT, MI_BLEND, MI_FILTER, MI_BACK, // halaman 1: Video
+    MI_VIEW, MI_CLOCK, MI_DRC, MI_SKIP, MI_FASTGPU, MI_FPS, MI_BOOT, MI_LIGHT, MI_BLEND, MI_FILTER, MI_BACK, // halaman 1: Video
     MI_VOL,                                                                               // halaman 2: Audio
     MI_KEYS, MI_PADMENU,                                                                  // halaman 3: Atur tombol
     MI_KEYRESET,                                                                          // halaman 4: Atur tombol fisik
@@ -156,12 +156,13 @@ void EmuWidget::loadSettings() {
     if (m_padOpIdx < 0 || m_padOpIdx > 3) m_padOpIdx = 1;
     if (clk < 30 || clk > 175) clk = 50;
     Core::get().setCpuClock(clk);
+    Core::get().setDynarec(s.value("drc", true).toBool());
 }
 
 void EmuWidget::saveSettings() {
     QSettings s("NRetro", "NPSX");
     s.setValue("light", m_light); s.setValue("blend", m_blend); s.setValue("fastgpu", m_fastGpu); s.setValue("showfps", m_showFps);
-    s.setValue("bootlogo", m_bootlogo); s.setValue("skip", m_skip); s.setValue("cpuclk", Core::get().cpuClock());
+    s.setValue("bootlogo", m_bootlogo); s.setValue("skip", m_skip); s.setValue("cpuclk", Core::get().cpuClock()); s.setValue("drc", Core::get().dynarec());
     s.setValue("pad", m_showPad); s.setValue("slot", m_slot); s.setValue("view", m_view);
     s.setValue("vol", m_vol); s.setValue("filter2", m_filter); s.setValue("psz", m_padSize); s.setValue("pop", m_padOpIdx);
     for (int g = 0; g < G_COUNT; ++g) {
@@ -500,7 +501,7 @@ void EmuWidget::layoutMenu() {
     if (m_page == 0) {
         ids << MI_RESUME << MI_SAVE << MI_LOAD << MI_SLOT << MI_VIDEO << MI_AUDIO << MI_CONTROLS << MI_EXIT;
     } else if (m_page == 1) {
-        ids << MI_VIEW << MI_FILTER << MI_CLOCK << MI_SKIP << MI_FASTGPU << MI_FPS << MI_BOOT << MI_LIGHT << MI_BLEND << MI_BACK;
+        ids << MI_VIEW << MI_FILTER << MI_CLOCK << MI_DRC << MI_SKIP << MI_FASTGPU << MI_FPS << MI_BOOT << MI_LIGHT << MI_BLEND << MI_BACK;
     } else if (m_page == 2) {
         ids << MI_VOL << MI_BACK;
     } else if (m_page == 3) {
@@ -550,6 +551,7 @@ QString EmuWidget::itemText(int id) const {
         const char* v[3] = { "4:3 (16-bit)", "4:3 (32-bit)", "1:1" };
         return QString("Tampilan: ") + v[m_view]; }
     case MI_FILTER:   return QString("Filter: ") + fltName(m_filter);
+    case MI_DRC:      return QString("Dynarec CPU: ") + (!Core::get().dynarecSupported() ? "tidak tersedia" : (Core::get().dynarec() ? "ON" : "OFF"));
     case MI_CLOCK:    return QString("CPU Clock PSX: ") + QString::number(Core::get().cpuClock()) + "%";
     case MI_SKIP: {
         const char* n[5] = { "Auto", "Mati", "1", "2", "3" };
@@ -664,6 +666,7 @@ void EmuWidget::activate(int id) {
     case MI_BOOT:     m_bootlogo = !m_bootlogo; break;
     case MI_SKIP:     m_skip = (m_skip + 1) % 5; break;
     case MI_CLOCK:    Core::get().setCpuClock(stepCpuClock(Core::get().cpuClock(), 1)); break;
+    case MI_DRC:      Core::get().setDynarec(!Core::get().dynarec()); break;
     case MI_EXIT:     saveSettings(); stop(); emit exited(); return;
     }
     applySettings();

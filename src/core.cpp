@@ -171,13 +171,27 @@ int16_t Core::inputCb(unsigned port, unsigned dev, unsigned, unsigned id) {
     return get().m_pad[id];
 }
 
+extern "C" int npsx_jit_available(unsigned size);
+
+bool Core::dynarecSupported() const {
+    static int ok = -1;                                   // 0x410000 >= ukuran ndrc_mem (4 MB + trampolin)
+    if (ok < 0) ok = npsx_jit_available(0x410000) ? 1 : 0;
+    return ok == 1;
+}
+
+void Core::setDynarec(bool on) {
+    m_dynarec = on;
+    setVar("pcsx_rearmed_drc", (on && dynarecSupported()) ? "enabled" : "disabled");
+}
+
 bool Core::load(const QString& iso, const QString& sys, const QString& save) {
     Core& c = *this;
     c.m_sys = sys.toLocal8Bit(); c.m_save = save.toLocal8Bit();
     c.m_stateName = QFileInfo(iso).completeBaseName(); c.m_absCb = 0; c.m_frames = 0;
     c.m_frame = QImage();
-    // Nokia E6 Symbian Anna (ARM11 interpreter): optimasi beban CPU & GPU Unai
-    c.m_vars["pcsx_rearmed_drc"] = "disabled";
+    // Nokia E6 Symbian Anna (ARM11, dynarec ari64 bila tersedia): optimasi beban CPU & GPU Unai
+    c.m_vars["pcsx_rearmed_drc"] = (c.m_dynarec && c.dynarecSupported()) ? "enabled" : "disabled";
+    c.m_vars["pcsx_rearmed_drc_thread"] = "disabled";   // tanpa thread: ARM11 single core
     defVar(c.m_vars, "pcsx_rearmed_psxclock", "50");
     defVar(c.m_vars, "pcsx_rearmed_frameskip_type", "auto");
     defVar(c.m_vars, "pcsx_rearmed_frameskip_threshold", "33");
