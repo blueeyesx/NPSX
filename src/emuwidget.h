@@ -10,6 +10,7 @@
 #include <QPoint>
 #include <QRect>
 #include <QPainter>
+#include "dsa.h"
 
 // Kelompok tombol layar yang posisinya bisa digeser
 // Urutan angka dipertahankan agar posisi tersimpan lama tetap cocok (2=L1, 3=R1, 4=Select, 5=MENU, 6=PAD)
@@ -44,6 +45,10 @@ private:
     // Setelan (disimpan lewat QSettings)
     bool m_light, m_blend, m_fastGpu, m_showFps, m_bootlogo; int m_skip, m_slot, m_view, m_vol;
     int m_filter;                   // filter video (FLT_*)
+    bool m_useDsa, m_direct;        // Sistem render
+    Dsa m_dsa; QImage m_scaled;
+    void render(QPainter& p); void present();
+    const QImage* directScale(const QImage& src, const QSize& to);
     QImage m_fimg; quint32 m_fimgFc; int m_fimgEff; QSize m_fimgSrc, m_fimgTgt;   // cache hasil filter
     int m_padSize, m_padOpIdx;      // ukuran & transparansi tombol layar
     QPoint m_off[G_COUNT];          // pergeseran tiap kelompok tombol layar

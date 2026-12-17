@@ -14,6 +14,7 @@
 // id item menu
 enum {
     MI_RESUME = 0, MI_SAVE, MI_LOAD, MI_SLOT, MI_VIDEO, MI_AUDIO, MI_CONTROLS, MI_EXIT,  // halaman 0: Menu
+    MI_RENDER, MI_DSA, MI_DIRECT,                                                         // halaman 6: Sistem render
     MI_VIEW, MI_CLOCK, MI_SKIP, MI_FASTGPU, MI_FPS, MI_BOOT, MI_LIGHT, MI_BLEND, MI_FILTER, MI_BACK, // halaman 1: Video
     MI_VOL,                                                                               // halaman 2: Audio
     MI_KEYS, MI_PADMENU,                                                                  // halaman 3: Atur tombol
@@ -105,7 +106,7 @@ static QFont pxFont(int px, bool bold) {
 
 EmuWidget::EmuWidget(QWidget* p) : QWidget(p), m_next(0), m_showPad(true), m_menuOpen(false),
     m_touchSeen(false), m_sel(0), m_page(0), m_waitAct(-1), m_light(true), m_blend(false), m_fastGpu(true), m_showFps(false),
-    m_bootlogo(true), m_skip(0), m_slot(1), m_view(0), m_vol(100), m_filter(0), m_fimgFc(0), m_fimgEff(-1), m_padSize(1), m_padOpIdx(1),
+    m_bootlogo(true), m_skip(0), m_slot(1), m_view(0), m_vol(100), m_filter(0), m_useDsa(false), m_direct(false), m_fimgFc(0), m_fimgEff(-1), m_padSize(1), m_padOpIdx(1),
     m_editing(false), m_dragGrp(-1), m_lastFc(0), m_navKey(0) {
     m_fpsRun = m_fpsDraw = 0; m_fpsT = 0;
     setAttribute(Qt::WA_AcceptTouchEvents);
@@ -138,6 +139,9 @@ void EmuWidget::loadSettings() {
         m_filter = (old >= 0 && old < 13) ? OLD[old] : FLT_NONE;
     }
     m_padSize  = s.value("psz", 1).toInt();
+    m_direct   = s.value("directdraw", false).toBool();
+    m_useDsa   = s.value("dsa", false).toBool();
+    if (s.value("dsatry", false).toBool()) m_useDsa = false;   // percobaan DSA terakhir gagal/crash
     m_padOpIdx = s.value("pop", 1).toInt();
     int clk    = s.value("cpuclk", 50).toInt();
     for (int g = 0; g < G_COUNT; ++g)
@@ -160,6 +164,7 @@ void EmuWidget::loadSettings() {
 
 void EmuWidget::saveSettings() {
     QSettings s("NRetro", "NPSX");
+    s.setValue("dsa", m_useDsa); s.setValue("directdraw", m_direct);
     s.setValue("light", m_light); s.setValue("blend", m_blend); s.setValue("fastgpu", m_fastGpu); s.setValue("showfps", m_showFps);
     s.setValue("bootlogo", m_bootlogo); s.setValue("skip", m_skip); s.setValue("cpuclk", Core::get().cpuClock());
     s.setValue("pad", m_showPad); s.setValue("slot", m_slot); s.setValue("view", m_view);
@@ -264,6 +269,7 @@ bool EmuWidget::start(const QString& path) {
 
 void EmuWidget::stop() {
     m_t.stop(); m_navT.stop(); m_navKey = 0;
+    m_dsa.close();
     m_menuOpen = false; m_editing = false;
     releaseAll();
     Core::get().unload();
@@ -286,7 +292,7 @@ void EmuWidget::frame() {              // pacing dengan catch-up agar kompensasi
         now = (qint64)m_clock.elapsed() * 1000;
     }
     quint32 fc = Core::get().frameCount();                   // gambar ulang hanya jika ada frame baru
-    if (fc != m_lastFc) { m_lastFc = fc; ++m_fpsDraw; update(); }
+    if (fc != m_lastFc) { m_lastFc = fc; ++m_fpsDraw; present(); }
     if (m_showFps) {                                         // perbarui angka FPS tiap ~1 detik
         qint64 ms = now / 1000;
         if (m_fpsT == 0) { m_fpsT = ms; m_fpsRun = m_fpsDraw = 0; }
@@ -487,6 +493,7 @@ void EmuWidget::buildPadPixmaps() {
 // ---------- menu ----------
 QString EmuWidget::pageTitle() const {
     if (m_page == 1) return "Video";
+    if (m_page == 6) return "Sistem render";
     if (m_page == 2) return "Audio";
     if (m_page == 3) return "Atur tombol";
     if (m_page == 4) return "Atur tombol fisik";
@@ -498,9 +505,11 @@ void EmuWidget::layoutMenu() {
     m_items.clear();
     QList<int> ids;
     if (m_page == 0) {
-        ids << MI_RESUME << MI_SAVE << MI_LOAD << MI_SLOT << MI_VIDEO << MI_AUDIO << MI_CONTROLS << MI_EXIT;
+        ids << MI_RESUME << MI_SAVE << MI_LOAD << MI_SLOT << MI_RENDER << MI_VIDEO << MI_AUDIO << MI_CONTROLS << MI_EXIT;
     } else if (m_page == 1) {
-        ids << MI_VIEW << MI_FILTER << MI_CLOCK << MI_SKIP << MI_FASTGPU << MI_FPS << MI_BOOT << MI_LIGHT << MI_BLEND << MI_BACK;
+        ids << MI_VIEW << MI_FILTER << MI_CLOCK << MI_SKIP << MI_FASTGPU << MI_FPS << MI_BOOT << MI_BLEND << MI_BACK;
+    } else if (m_page == 6) {
+        ids << MI_DSA << MI_DIRECT << MI_LIGHT << MI_BACK;
     } else if (m_page == 2) {
         ids << MI_VOL << MI_BACK;
     } else if (m_page == 3) {
@@ -543,6 +552,9 @@ QString EmuWidget::itemText(int id) const {
                              (QFile::exists(Core::get().statePath(m_slot)) ? "" : " - kosong");
     case MI_SLOT:     return QString("Slot state: ") + QString::number(m_slot);
     case MI_VIDEO:    return "Video  >";
+    case MI_RENDER:   return "Sistem render  >";
+    case MI_DSA:      return QString("DSA (Direct Screen Access): ") + (m_useDsa ? "ON" : "OFF");
+    case MI_DIRECT:   return QString("Direct Draw: ") + (m_direct ? "ON" : "OFF");
     case MI_AUDIO:    return "Audio  >";
     case MI_CONTROLS: return "Atur tombol  >";
     case MI_EXIT:     return "Keluar ke daftar game";
@@ -557,7 +569,7 @@ QString EmuWidget::itemText(int id) const {
     case MI_FASTGPU:  return QString("Render cepat: ") + (m_fastGpu ? "ON" : "OFF");
     case MI_FPS:      return QString("Tampilkan FPS: ") + (m_showFps ? "ON" : "OFF");
     case MI_BOOT:     return QString("Logo BIOS*: ") + (m_bootlogo ? "ON" : "OFF");
-    case MI_LIGHT:    return QString("Pencahayaan warna: ") + (m_light ? "ON" : "OFF");
+    case MI_LIGHT:    return QString("3D Lighting: ") + (m_light ? "ON" : "OFF");
     case MI_BLEND:    return QString("Transparansi (blending): ") + (m_blend ? "ON" : "OFF");
     case MI_VOL:      return QString("Volume: ") + QString::number(m_vol) + "%";
     case MI_KEYS:     return "Atur tombol fisik  >";
@@ -601,9 +613,10 @@ void EmuWidget::goPage(int page, int sel) {
 }
 
 void EmuWidget::backPage() {
-    if (m_page == 1) goPage(0, 4);
-    else if (m_page == 2) goPage(0, 5);
-    else if (m_page == 3) goPage(0, 6);
+    if (m_page == 6) goPage(0, 4);
+    else if (m_page == 1) goPage(0, 5);
+    else if (m_page == 2) goPage(0, 6);
+    else if (m_page == 3) goPage(0, 7);
     else if (m_page == 4) goPage(3, 0);
     else if (m_page == 5) goPage(3, 1);
 }
@@ -637,6 +650,13 @@ void EmuWidget::activate(int id) {
         update(); return;
     case MI_SLOT:     m_slot = m_slot % 5 + 1; m_msg.clear(); break;
     case MI_VIDEO:    goPage(1, 0); return;
+    case MI_RENDER:   goPage(6, 0); return;
+    case MI_DIRECT:   m_direct = !m_direct; break;
+    case MI_DSA: {
+        m_useDsa = !m_useDsa;
+        if (!m_useDsa) m_dsa.close();
+        QSettings("NRetro", "NPSX").remove("dsatry");
+        break; }
     case MI_AUDIO:    goPage(2, 0); return;
     case MI_CONTROLS: goPage(3, 0); return;
     case MI_KEYS:     goPage(4, 0); return;
@@ -791,8 +811,51 @@ QRect EmuWidget::targetRect(const QImage& f) const {
     return QRect(QPoint((width() - sz.width()) / 2, (height() - sz.height()) / 2), sz);
 }
 
+// Direct Draw: perbesar/perkecil frame sendiri (nearest) lalu digambar 1:1
+const QImage* EmuWidget::directScale(const QImage& src, const QSize& to) {
+    const int w = to.width(), h = to.height(), bpp = src.depth() / 8;
+    if (src.size() == to || w < 1 || w > 1024 || h < 1 || (bpp != 2 && bpp != 4)) return &src;
+    if (m_scaled.size() != to || m_scaled.format() != src.format()) m_scaled = QImage(to, src.format());
+    int xm[1024];
+    for (int x = 0; x < w; ++x) xm[x] = x * src.width() / w;
+    int last = -1;
+    for (int y = 0; y < h; ++y) {
+        int sy = y * src.height() / h;
+        uchar* o = m_scaled.scanLine(y);
+        if (sy == last) { memcpy(o, m_scaled.scanLine(y - 1), w * bpp); continue; }
+        last = sy;
+        const uchar* in = src.scanLine(sy);
+        if (bpp == 4) for (int x = 0; x < w; ++x) ((quint32*)o)[x] = ((const quint32*)in)[xm[x]];
+        else          for (int x = 0; x < w; ++x) ((quint16*)o)[x] = ((const quint16*)in)[xm[x]];
+    }
+    return &m_scaled;
+}
+
+// Satu frame baru: lewat DSA bila aktif, selain itu lewat Qt
+void EmuWidget::present() {
+    if (m_useDsa && !m_menuOpen && !m_editing && isActiveWindow()) {
+        QSettings s("NRetro", "NPSX");
+        bool first = !m_dsa.isOpen();
+        if (first) {
+            s.setValue("dsatry", true); s.sync();
+            if (!m_dsa.open(this)) { m_useDsa = false; s.remove("dsatry"); update(); return; }
+        }
+        if (QImage* c = m_dsa.begin()) {
+            { QPainter p(c); render(p); }
+            m_dsa.end();
+            if (first) s.remove("dsatry");
+            return;
+        }
+    }
+    update();
+}
+
 void EmuWidget::paintEvent(QPaintEvent*) {
     QPainter p(this);
+    render(p);
+}
+
+void EmuWidget::render(QPainter& p) {
     const QImage& f = Core::get().frame();
     if (f.isNull()) {
         p.fillRect(rect(), Qt::black);
@@ -808,6 +871,7 @@ void EmuWidget::paintEvent(QPaintEvent*) {
         }
         bool smooth = false;
         const QImage* img = filtered(f, r.size(), smooth);
+        if (m_direct && !smooth) img = directScale(*img, r.size());
         if (img->format() == QImage::Format_RGB16) {
             p.drawImage(r, *img);
         } else {
