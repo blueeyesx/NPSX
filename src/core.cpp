@@ -3,8 +3,6 @@
 #include <QDir>
 #include <QFileInfo>
 #include <string.h>
-#include <QAudioOutput>
-#include <QAudioFormat>
 #include <stdio.h>
 #include <stdarg.h>
 #include <QIODevice>
@@ -21,7 +19,13 @@ static void RETRO_CALLCONV coreLogCb(enum retro_log_level, const char* fmt, ...)
     va_list ap; va_start(ap, fmt); vfprintf(g_log, fmt, ap); va_end(ap);
     fflush(g_log);
 }
-static QAudioOutput* g_ao = 0; static QIODevice* g_aio = 0;
+extern "C" {
+int  npsx_audio_open(int rate);
+void npsx_audio_close();
+void npsx_audio_write(const void* data, int bytes);
+int  npsx_audio_fill();
+void npsx_audio_stats(int* underruns, int* dropped);
+}
 
 extern "C" {
 void retro_set_environment(retro_environment_t);
@@ -161,38 +165,30 @@ void Core::videoCb(const void* d, unsigned w, unsigned h, size_t pitch) {
 }
 
 void Core::audioCb(int16_t, int16_t) {}
-// Limiter halus: di bawah ambang suara diteruskan apa adanya, puncak di atasnya ditekan
-// bertahap (tidak dipotong mentah) sehingga penguatan >100% tidak pecah.
-static inline int16_t softClip(int x) {
-    const int T = 24576, R = 32767 - T;
-    if (x > T)       x = T + (int)(((qint64)(x - T) * R) / (x - T + R));
-    else if (x < -T) x = -T - (int)(((qint64)(-x - T) * R) / (-x - T + R));
-    return (int16_t)x;
-}
-
-// Kirim antrean ke perangkat sebanyak yang muat; sisanya disimpan (tidak dibuang).
-static void drainAudio(QByteArray& q) {
-    if (!g_aio || !g_ao || q.isEmpty()) return;
-    int n = qMin(g_ao->bytesFree(), q.size()) & ~3;   // kelipatan 1 frame stereo
-    if (n <= 0) return;
-    qint64 w = g_aio->write(q.constData(), n);
-    if (w > 0) q.remove(0, (int)w);
-}
+// Limiter sebenarnya: bila puncak blok akan melewati batas, penguatan diturunkan untuk seluruh
+// blok (bentuk gelombang tetap utuh), lalu naik lagi perlahan. Tidak ada pemotongan puncak.
+static int g_gain = 256;           // 8.8 fixed point
 
 size_t Core::audioBatchCb(const int16_t* d, size_t frames) {
     Core& c = get();
-    if (!g_aio) return frames;
     const int samples = (int)frames * 2;
-    const int old = c.m_abuf.size();
-    c.m_abuf.resize(old + samples * 2);
-    int16_t* o = (int16_t*)(c.m_abuf.data() + old);
-    const int v = c.m_vol * 256 / 100;
-    if (v == 256)     memcpy(o, d, samples * 2);
-    else if (v < 256) for (int i = 0; i < samples; i++) o[i] = (int16_t)((d[i] * v) >> 8);
-    else              for (int i = 0; i < samples; i++) o[i] = softClip((d[i] * v) >> 8);
-    const int KMax = 16384;                        // batas antrean (~93 ms) agar suara tidak telat
-    if (c.m_abuf.size() > KMax) c.m_abuf.remove(0, (c.m_abuf.size() - KMax) & ~3);
-    drainAudio(c.m_abuf);
+    if (samples <= 0) return frames;
+    c.m_abuf.resize(samples * 2);
+    int16_t* o = (int16_t*)c.m_abuf.data();
+    int peak = 1;
+    for (int i = 0; i < samples; i++) { int a = d[i] < 0 ? -d[i] : d[i]; if (a > peak) peak = a; }
+    const int want = c.m_vol * 256 / 100;
+    int target = (32500 * 256) / peak;
+    if (target > want) target = want;
+    int from = g_gain, to = target;
+    if (target < g_gain) from = target;                       // turun seketika
+    else to = g_gain + (target - g_gain + 15) / 16;           // naik bertahap
+    for (int i = 0; i < samples; i++) {
+        const int g = from + (to - from) * i / samples;
+        o[i] = (int16_t)((d[i] * g) >> 8);
+    }
+    g_gain = to;
+    npsx_audio_write(o, samples * 2);
     return frames;
 }
 void Core::pollCb() {}
@@ -270,25 +266,25 @@ bool Core::load(const QString& iso, const QString& sys, const QString& save) {
     logPrint("retro_load_game ok");
     retro_system_av_info av; retro_get_system_av_info(&av);
     m_fps = av.timing.fps > 1 ? av.timing.fps : 60.0;
-    QAudioFormat f; f.setFrequency((int)av.timing.sample_rate); f.setChannels(2); f.setSampleSize(16);
-    f.setCodec("audio/pcm"); f.setByteOrder(QAudioFormat::LittleEndian); f.setSampleType(QAudioFormat::SignedInt);
-    g_ao = new QAudioOutput(f); g_ao->setBufferSize(24576); g_aio = g_ao->start();
-    c.m_abuf.clear();
+    g_gain = 256;
+    if (!npsx_audio_open((int)av.timing.sample_rate)) logPrint("audio gagal dibuka");
     logPrint("audio ok, mulai berjalan");
     m_running = true; return true;
 }
 void Core::unload() { if (!m_running) return; if (m_drcGuard) { QFile::remove(guardPath()); m_drcGuard = false; } m_absCb = 0; retro_unload_game(); retro_deinit(); m_running = false;
-    if (g_ao) { g_ao->stop(); delete g_ao; g_ao = 0; g_aio = 0; } }
+    npsx_audio_close(); }
 void Core::runFrame() {
     if (!m_running) return;
-    if (m_absCb && g_ao) {                          // laporkan isi buffer audio -> auto frameskip core
-        int bs = g_ao->bufferSize();
-        int used = bs - g_ao->bytesFree();
-        unsigned occ = bs > 0 ? (unsigned)((used * 100) / bs) : 0;
+    if (m_absCb) {                                  // laporkan isi buffer audio -> auto frameskip core
+        unsigned occ = (unsigned)npsx_audio_fill();
         m_absCb(true, occ, occ < 30);
     }
     retro_run();
-    drainAudio(m_abuf);
+    static unsigned s_n = 0;                        // catatan audio tiap ~10 detik
+    if (++s_n % 600 == 0) {
+        int u = 0, x = 0; npsx_audio_stats(&u, &x);
+        logPrint("audio: kosong=%d penuh=%d gain=%d%%", u, x, g_gain * 100 / 256);
+    }
     if (m_drcGuard && ++m_okFrames >= 180) {       // 180 frame lolos -> dynarec dianggap aman
         QFile::remove(guardPath()); m_drcGuard = false; logPrint("180 frame OK, guard dihapus");
     }
