@@ -2,7 +2,7 @@
 # Target Nokia E6 Symbian Anna: ARM11 ARMv6k, tanpa NEON dan tanpa mmap.
 # Compiler: Sourcery GCC 4.6.3 (bare-metal, TANPA libc) -> header C library diambil
 # dari Open C milik Symbian SDK (epoc32/include/stdapis).
-# Interpreter dipilih untuk build awal; dynarec memerlukan RChunk executable memory.
+# Dynarec ari64 aktif: memori eksekusi dari RChunk (src/symbian_jit.cpp) + patches/dynarec/patch_dynarec.py.
 #
 # Build: make -f Makefile.libretro platform=symbian SYMBIAN_SDK=... NPSX_COMPAT=...
 # Hasil : pcsx_rearmed_libretro_symbian.a
@@ -21,7 +21,7 @@ else ifeq ($(platform), symbian)
 	CFLAGS += -O3 -march=armv6k -mtune=arm1176jzf-s -mfloat-abi=softfp -mfpu=vfp -marm -mthumb-interwork
 	CFLAGS += -fno-strict-aliasing -fomit-frame-pointer -Wno-format
 	BUILTIN_GPU = unai
-	DYNAREC = 0
+	DYNAREC = ari64
 	ARCH = arm
 	PARTIAL_LINKING = 1
 	NO_POSIX_MEMALIGN := 1
