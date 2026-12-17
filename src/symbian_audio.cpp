@@ -4,8 +4,11 @@
 #include <string.h>
 #include <MdaAudioOutputStream.h>
 #include <mda/common/audio.h>
+#include "wsola.h"
 
 namespace {
+
+int g_stretch = 1;           // Menu > Audio > Time-stretch (1 = ON: nada tetap, 0 = OFF: resampler)
 
 const int KRing   = 32768;   // antrean PCM
 const int KBlock  = 4096;    // ~23 ms stereo 44,1 kHz
@@ -33,10 +36,13 @@ public:
     unsigned pos;         // posisi pecahan 16.16 di antara prev dan frame input berikutnya
     int fillSm;           // isi antrean (ms) yang sudah dihaluskan
     unsigned step;        // 16.16: berapa frame input per 1 frame output (65536 = kecepatan normal)
+    bool stretch;         // true: WSOLA (nada tetap); false: resampler linear (nada ikut berubah)
+    Wsola ws;
+    short wsOut[Wsola::Hs * 2];
 
     NpsxAudio() : stream(0), head(0), used(0), rate(44100), underruns(0), dropped(0),
                   ready(false), priming(true), closing(false), playEnd(0),
-                  prevL(0), prevR(0), pos(0), fillSm(KTargetMs), step(65536)
+                  prevL(0), prevR(0), pos(0), fillSm(KTargetMs), step(65536), stretch(g_stretch != 0)
     { for (int i = 0; i < KSlots; i++) { slot[i] = 0; busy[i] = false; } }
 
     int inFlight() const { int n = 0; for (int i = 0; i < KSlots; i++) n += busy[i] ? 1 : 0; return n; }
@@ -82,6 +88,20 @@ public:
         const int lim = 65536 * KMaxStretch / 100;
         if (dev > lim) dev = lim; else if (dev < -lim) dev = -lim;
         step = (unsigned)(65536 + dev);
+
+        if (stretch) {
+            if (ws.feed(in, frames)) dropped++;
+            while (KRing - used >= Wsola::Hs * 4 && ws.pull(step, wsOut)) {
+                const int n = Wsola::Hs * 4;
+                int tail = (head + used) % KRing;
+                int first = KRing - tail; if (first > n) first = n;
+                memcpy(ring() + tail, wsOut, first);
+                memcpy(ring(), (const unsigned char*)wsOut + first, n - first);
+                used += n;
+            }
+            pump();
+            return;
+        }
 
         for (int f = 0; f < frames; f++) {
             const int curL = in[f * 2], curR = in[f * 2 + 1];
@@ -162,6 +182,16 @@ int npsx_audio_open(int rate)
     g_a->stream = CMdaAudioOutputStream::NewL(*g_a, EMdaPriorityNormal, EMdaPriorityPreferenceTimeAndQuality);
     g_a->stream->Open(&g_a->settings);
     return 1;
+}
+
+// Menu > Audio > Time-stretch. Boleh dipanggil kapan saja (sebelum/sesudah audio dibuka).
+void npsx_audio_set_stretch(int on)
+{
+    g_stretch = on ? 1 : 0;
+    if (g_a && g_a->stretch != (g_stretch != 0)) {
+        g_a->stretch = (g_stretch != 0);
+        g_a->ws.reset(); g_a->pos = 0; g_a->prevL = g_a->prevR = 0;
+    }
 }
 
 void npsx_audio_write(const void* data, int bytes) { if (g_a) g_a->push(data, bytes); }

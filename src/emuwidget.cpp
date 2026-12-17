@@ -11,11 +11,13 @@
 #include <QKeySequence>
 #include <QStringList>
 
+extern "C" void npsx_audio_set_stretch(int on);   // symbian_audio.cpp
+
 // id item menu
 enum {
     MI_RESUME = 0, MI_SAVE, MI_LOAD, MI_SLOT, MI_VIDEO, MI_AUDIO, MI_CONTROLS, MI_EXIT,  // halaman 0: Menu
     MI_VIEW, MI_CLOCK, MI_DRC, MI_SKIP, MI_FASTGPU, MI_FPS, MI_BOOT, MI_LIGHT, MI_BLEND, MI_FILTER, MI_BACK, // halaman 1: Video
-    MI_VOL, MI_VOLP,                                                                             // halaman 2: Audio
+    MI_VOL, MI_VOLP, MI_STRETCH,                                                                        // halaman 2: Audio
     MI_KEYS, MI_PADMENU,                                                                  // halaman 3: Atur tombol
     MI_KEYRESET,                                                                          // halaman 4: Atur tombol fisik
     MI_PADON, MI_PADSIZE, MI_PADOP, MI_PADEDIT, MI_PADRESET,                              // halaman 5: Atur tombol layar
@@ -112,7 +114,7 @@ static int stepVol(int v, int dir) {
 
 EmuWidget::EmuWidget(QWidget* p) : QWidget(p), m_next(0), m_showPad(true), m_menuOpen(false),
     m_touchSeen(false), m_sel(0), m_page(0), m_waitAct(-1), m_light(true), m_blend(false), m_fastGpu(true), m_showFps(false),
-    m_bootlogo(true), m_skip(0), m_slot(1), m_view(0), m_vol(50), m_filter(0), m_fimgFc(0), m_fimgEff(-1), m_padSize(1), m_padOpIdx(1),
+    m_bootlogo(true), m_stretch(true), m_skip(0), m_slot(1), m_view(0), m_vol(50), m_filter(0), m_fimgFc(0), m_fimgEff(-1), m_padSize(1), m_padOpIdx(1),
     m_editing(false), m_dragGrp(-1), m_lastFc(0), m_navKey(0) {
     m_fpsRun = m_fpsDraw = 0; m_fpsT = 0;
     setAttribute(Qt::WA_AcceptTouchEvents);
@@ -131,6 +133,7 @@ void EmuWidget::loadSettings() {
     m_showFps  = s.value("showfps", false).toBool();
     m_fastGpu  = s.value("fastgpu", true).toBool();      // renderer GPU Unai cepat aktif secara default
     m_bootlogo = s.value("bootlogo", true).toBool();
+    m_stretch  = s.value("tstretch", true).toBool();     // Time-stretch audio (nada tetap saat emulasi melambat)
     m_skip     = s.value("skip", 0).toInt();
     m_showPad  = s.value("pad", true).toBool();
     m_slot     = s.value("slot", 1).toInt();
@@ -169,7 +172,7 @@ void EmuWidget::loadSettings() {
 void EmuWidget::saveSettings() {
     QSettings s("NRetro", "NPSX");
     s.setValue("light", m_light); s.setValue("blend", m_blend); s.setValue("fastgpu", m_fastGpu); s.setValue("showfps", m_showFps);
-    s.setValue("bootlogo", m_bootlogo); s.setValue("skip", m_skip); s.setValue("cpuclk", Core::get().cpuClock()); s.setValue("drc2", Core::get().dynarec());
+    s.setValue("bootlogo", m_bootlogo); s.setValue("tstretch", m_stretch); s.setValue("skip", m_skip); s.setValue("cpuclk", Core::get().cpuClock()); s.setValue("drc2", Core::get().dynarec());
     s.setValue("pad", m_showPad); s.setValue("slot", m_slot); s.setValue("view", m_view);
     s.setValue("vol2", m_vol); s.setValue("filter2", m_filter); s.setValue("psz", m_padSize); s.setValue("pop", m_padOpIdx);
     for (int g = 0; g < G_COUNT; ++g) {
@@ -182,6 +185,7 @@ void EmuWidget::saveSettings() {
 void EmuWidget::applySettings() {
     Core& c = Core::get();
     c.setVolume(m_vol);
+    npsx_audio_set_stretch(m_stretch ? 1 : 0);
     c.setCpuClock(c.cpuClock());
     c.setRgb16(m_view == 0);
     c.setRaw(m_filter != FLT_NONE);                 // filter butuh frame asli (resolusi PSX, RGB32)
@@ -510,7 +514,7 @@ void EmuWidget::layoutMenu() {
     } else if (m_page == 1) {
         ids << MI_VIEW << MI_FILTER << MI_CLOCK << MI_DRC << MI_SKIP << MI_FASTGPU << MI_FPS << MI_BOOT << MI_LIGHT << MI_BLEND << MI_BACK;
     } else if (m_page == 2) {
-        ids << MI_VOLP << MI_VOL << MI_BACK;
+        ids << MI_VOLP << MI_VOL << MI_STRETCH << MI_BACK;
     } else if (m_page == 3) {
         ids << MI_KEYS << MI_PADMENU << MI_BACK;
     } else if (m_page == 4) {
@@ -568,6 +572,7 @@ QString EmuWidget::itemText(int id) const {
     case MI_BOOT:     return QString("Logo BIOS*: ") + (m_bootlogo ? "ON" : "OFF");
     case MI_LIGHT:    return QString("Pencahayaan warna: ") + (m_light ? "ON" : "OFF");
     case MI_BLEND:    return QString("Transparansi (blending): ") + (m_blend ? "ON" : "OFF");
+    case MI_STRETCH:  return QString("Time-stretch: ") + (m_stretch ? "ON" : "OFF");
     case MI_VOL:      return QString("Volume: ") + QString::number(m_vol) + "%";
     case MI_VOLP:     return QString("Tingkat suara: ") + (m_vol == 0 ? "Mati" : m_vol == 10 ? "Kecil" : m_vol == 25 ? "Sedang" : m_vol == 50 ? "Tinggi" : "Manual");
     case MI_KEYS:     return "Atur tombol fisik  >";
@@ -664,6 +669,7 @@ void EmuWidget::activate(int id) {
     case MI_PADON:    m_showPad = !m_showPad; if (!m_showPad) releaseAll(); break;
     case MI_PADSIZE:  m_padSize = (m_padSize + 1) % 3; layoutButtons(); buildPadPixmaps(); break;
     case MI_PADOP:    m_padOpIdx = (m_padOpIdx + 1) % 4; break;
+    case MI_STRETCH:  m_stretch = !m_stretch; break;
     case MI_VOL:      m_vol = m_vol >= 400 ? 0 : stepVol(m_vol, 1); break;
     case MI_VOLP:     m_vol = m_vol < 10 ? 10 : m_vol < 25 ? 25 : m_vol < 50 ? 50 : 10; break;
     case MI_VIEW:     m_view = (m_view + 1) % 3; break;
@@ -1062,6 +1068,9 @@ void EmuWidget::navStep(int k) {
         } else if (id == MI_VOLP) {            // kiri/kanan: Kecil 10% - Sedang 25% - Tinggi 50%
             if (k == Qt::Key_Right) m_vol = m_vol < 10 ? 10 : m_vol < 25 ? 25 : 50;
             else                    m_vol = m_vol > 50 ? 50 : m_vol > 25 ? 25 : 10;
+            applySettings(); saveSettings();
+        } else if (id == MI_STRETCH) {          // kiri/kanan: ON <-> OFF
+            m_stretch = !m_stretch;
             applySettings(); saveSettings();
         } else if (id == MI_CLOCK) {
             Core::get().setCpuClock(stepCpuClock(Core::get().cpuClock(), k == Qt::Key_Right ? 1 : -1));
