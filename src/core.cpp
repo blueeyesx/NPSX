@@ -5,7 +5,22 @@
 #include <string.h>
 #include <QAudioOutput>
 #include <QAudioFormat>
+#include <stdio.h>
+#include <stdarg.h>
 #include <QIODevice>
+// Log ke E:\PS1\npsx.log (di-flush tiap baris, supaya tetap ada walau aplikasi crash)
+static FILE* g_log = 0;
+static void logOpen() { if (g_log) fclose(g_log); g_log = fopen("E:/PS1/npsx.log", "w"); }
+static void logPrint(const char* fmt, ...) {
+    if (!g_log) return;
+    va_list ap; va_start(ap, fmt); vfprintf(g_log, fmt, ap); va_end(ap);
+    fputc('\n', g_log); fflush(g_log);
+}
+static void RETRO_CALLCONV coreLogCb(enum retro_log_level, const char* fmt, ...) {
+    if (!g_log) return;
+    va_list ap; va_start(ap, fmt); vfprintf(g_log, fmt, ap); va_end(ap);
+    fflush(g_log);
+}
 static QAudioOutput* g_ao = 0; static QIODevice* g_aio = 0;
 
 extern "C" {
@@ -50,6 +65,8 @@ bool Core::envCb(unsigned cmd, void* data) {
         const struct retro_audio_buffer_status_callback* cb = (const struct retro_audio_buffer_status_callback*)data;
         c.m_absCb = cb ? cb->callback : 0; return true; }
 #endif
+    case RETRO_ENVIRONMENT_GET_LOG_INTERFACE:
+        ((struct retro_log_callback*)data)->log = coreLogCb; return true;
     case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
         *(bool*)data = c.m_dirty; c.m_dirty = false; return true;
     case RETRO_ENVIRONMENT_SET_VARIABLES:
@@ -173,6 +190,8 @@ int16_t Core::inputCb(unsigned port, unsigned dev, unsigned, unsigned id) {
 
 extern "C" int npsx_jit_available(unsigned size);
 
+QString Core::guardPath() const { return QString::fromLocal8Bit(m_save.constData()) + "/npsx_drc.guard"; }
+
 bool Core::dynarecSupported() const {
     static int ok = -1;                                   // 0x410000 >= ukuran ndrc_mem (4 MB + trampolin)
     if (ok < 0) ok = npsx_jit_available(0x410000) ? 1 : 0;
@@ -190,7 +209,19 @@ bool Core::load(const QString& iso, const QString& sys, const QString& save) {
     c.m_stateName = QFileInfo(iso).completeBaseName(); c.m_absCb = 0; c.m_frames = 0;
     c.m_frame = QImage();
     // Nokia E6 Symbian Anna (ARM11, dynarec ari64 bila tersedia): optimasi beban CPU & GPU Unai
-    c.m_vars["pcsx_rearmed_drc"] = (c.m_dynarec && c.dynarecSupported()) ? "enabled" : "disabled";
+    logOpen();
+    logPrint("NPSX load: %s", iso.toLocal8Bit().constData());
+    QDir().mkpath(QString::fromLocal8Bit(c.m_save.constData()));
+    if (QFile::exists(c.guardPath())) {              // sesi sebelumnya crash saat dynarec aktif
+        QFile::remove(c.guardPath());
+        c.m_dynarec = false; c.m_drcCrashed = true;
+        logPrint("Crash dynarec terdeteksi pada sesi sebelumnya -> dynarec dimatikan");
+    }
+    bool useDrc = c.m_dynarec && c.dynarecSupported();
+    logPrint("dynarec: setting=%d supported=%d -> %s", (int)c.m_dynarec, (int)c.dynarecSupported(), useDrc ? "ON" : "OFF");
+    c.m_drcGuard = useDrc; c.m_okFrames = 0;
+    if (useDrc) { QFile g(c.guardPath()); if (g.open(QIODevice::WriteOnly)) { g.write("1"); g.close(); } }
+    c.m_vars["pcsx_rearmed_drc"] = useDrc ? "enabled" : "disabled";
     c.m_vars["pcsx_rearmed_drc_thread"] = "disabled";   // tanpa thread: ARM11 single core
     defVar(c.m_vars, "pcsx_rearmed_psxclock", "50");
     defVar(c.m_vars, "pcsx_rearmed_frameskip_type", "auto");
@@ -210,18 +241,22 @@ bool Core::load(const QString& iso, const QString& sys, const QString& save) {
     retro_set_audio_sample_batch(audioBatchCb);
     retro_set_input_poll(pollCb);
     retro_set_input_state(inputCb);
+    logPrint("retro_init...");
     retro_init();
+    logPrint("retro_init ok; retro_load_game...");
     QByteArray p = iso.toLocal8Bit();
     retro_game_info gi; memset(&gi, 0, sizeof gi); gi.path = p.constData();
-    if (!retro_load_game(&gi)) { retro_deinit(); return false; }
+    if (!retro_load_game(&gi)) { logPrint("retro_load_game GAGAL"); retro_deinit(); if (c.m_drcGuard) QFile::remove(c.guardPath()); return false; }
+    logPrint("retro_load_game ok");
     retro_system_av_info av; retro_get_system_av_info(&av);
     m_fps = av.timing.fps > 1 ? av.timing.fps : 60.0;
     QAudioFormat f; f.setFrequency((int)av.timing.sample_rate); f.setChannels(2); f.setSampleSize(16);
     f.setCodec("audio/pcm"); f.setByteOrder(QAudioFormat::LittleEndian); f.setSampleType(QAudioFormat::SignedInt);
     g_ao = new QAudioOutput(f); g_ao->setBufferSize(24576); g_aio = g_ao->start();
+    logPrint("audio ok, mulai berjalan");
     m_running = true; return true;
 }
-void Core::unload() { if (!m_running) return; m_absCb = 0; retro_unload_game(); retro_deinit(); m_running = false;
+void Core::unload() { if (!m_running) return; if (m_drcGuard) { QFile::remove(guardPath()); m_drcGuard = false; } m_absCb = 0; retro_unload_game(); retro_deinit(); m_running = false;
     if (g_ao) { g_ao->stop(); delete g_ao; g_ao = 0; g_aio = 0; } }
 void Core::runFrame() {
     if (!m_running) return;
@@ -232,6 +267,9 @@ void Core::runFrame() {
         m_absCb(true, occ, occ < 30);
     }
     retro_run();
+    if (m_drcGuard && ++m_okFrames >= 180) {       // 180 frame lolos -> dynarec dianggap aman
+        QFile::remove(guardPath()); m_drcGuard = false; logPrint("180 frame OK, guard dihapus");
+    }
 }
 
 QString Core::statePath(int slot) const {

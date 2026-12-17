@@ -156,13 +156,13 @@ void EmuWidget::loadSettings() {
     if (m_padOpIdx < 0 || m_padOpIdx > 3) m_padOpIdx = 1;
     if (clk < 30 || clk > 175) clk = 50;
     Core::get().setCpuClock(clk);
-    Core::get().setDynarec(s.value("drc", true).toBool());
+    Core::get().setDynarec(s.value("drc2", false).toBool());
 }
 
 void EmuWidget::saveSettings() {
     QSettings s("NRetro", "NPSX");
     s.setValue("light", m_light); s.setValue("blend", m_blend); s.setValue("fastgpu", m_fastGpu); s.setValue("showfps", m_showFps);
-    s.setValue("bootlogo", m_bootlogo); s.setValue("skip", m_skip); s.setValue("cpuclk", Core::get().cpuClock()); s.setValue("drc", Core::get().dynarec());
+    s.setValue("bootlogo", m_bootlogo); s.setValue("skip", m_skip); s.setValue("cpuclk", Core::get().cpuClock()); s.setValue("drc2", Core::get().dynarec());
     s.setValue("pad", m_showPad); s.setValue("slot", m_slot); s.setValue("view", m_view);
     s.setValue("vol", m_vol); s.setValue("filter2", m_filter); s.setValue("psz", m_padSize); s.setValue("pop", m_padOpIdx);
     for (int g = 0; g < G_COUNT; ++g) {
@@ -551,7 +551,7 @@ QString EmuWidget::itemText(int id) const {
         const char* v[3] = { "4:3 (16-bit)", "4:3 (32-bit)", "1:1" };
         return QString("Tampilan: ") + v[m_view]; }
     case MI_FILTER:   return QString("Filter: ") + fltName(m_filter);
-    case MI_DRC:      return QString("Dynarec CPU: ") + (!Core::get().dynarecSupported() ? "tidak tersedia" : (Core::get().dynarec() ? "ON" : "OFF"));
+    case MI_DRC:      return QString("Dynarec CPU: ") + (!Core::get().dynarecSupported() ? "tidak tersedia" : (Core::get().dynarec() ? "ON" : (Core::get().dynarecCrashed() ? "OFF (crash terdeteksi)" : "OFF")));
     case MI_CLOCK:    return QString("CPU Clock PSX: ") + QString::number(Core::get().cpuClock()) + "%";
     case MI_SKIP: {
         const char* n[5] = { "Auto", "Mati", "1", "2", "3" };
