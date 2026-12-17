@@ -39,7 +39,7 @@ Belum pernah dijalankan: instalasi senyap Qt SDK (`.github/ci/qtsdk-install.qs`)
 - Belum diukur di perangkat: HQ4X, xBRZ, SAI dan FXAA menambah beban CPU ARM11 per frame; pakai Frameskip bila FPS turun.
 
 ## Audio: Time-stretch
-- Menu > Audio > Time-stretch (ON/OFF, kiri/kanan atau ketuk). Default ON.
+- Menu > Audio > Time-stretch (WSOLA) (ON/OFF, kiri/kanan atau ketuk). Default ON.
 - Saat emulasi lebih lambat dari 60 FPS, antrean audio menipis dan memicu kresek. Rate control menjaga isi antrean ±100 ms dengan memperlambat/mempercepat output sedikit.
 - ON: WSOLA (`src/wsola.h`) — suara direntangkan tanpa mengubah nada, sambungan dicari di titik gelombang yang mirip lalu di-crossfade. Murni integer, ±1% CPU.
 - OFF: resampler linear — tanpa celah, tetapi nada ikut turun sedikit saat emulasi melambat.
