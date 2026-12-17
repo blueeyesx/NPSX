@@ -21,6 +21,7 @@ enum {
     MI_KEYS, MI_PADMENU,                                                                  // halaman 3: Atur tombol
     MI_KEYRESET,                                                                          // halaman 4: Atur tombol fisik
     MI_PADON, MI_PADSIZE, MI_PADOP, MI_PADEDIT, MI_PADRESET,                              // halaman 5: Atur tombol layar
+    MI_CPU = 90, MI_NOBLEND, MI_SINTERP,                                                  // menu & halaman 6: CPU
     MI_KEY0 = 100                                                                         // 100..113 = aksi tombol
 };
 
@@ -114,7 +115,7 @@ static int stepVol(int v, int dir) {
 
 EmuWidget::EmuWidget(QWidget* p) : QWidget(p), m_next(0), m_showPad(true), m_menuOpen(false),
     m_touchSeen(false), m_sel(0), m_page(0), m_waitAct(-1), m_light(true), m_blend(false), m_fastGpu(true), m_showFps(false),
-    m_bootlogo(true), m_stretch(true), m_skip(0), m_autoSkip(true), m_slot(1), m_view(0), m_vol(50), m_filter(0), m_fimgFc(0), m_fimgEff(-1), m_padSize(1), m_padOpIdx(1),
+    m_bootlogo(true), m_stretch(true), m_skip(0), m_autoSkip(true), m_noBlend(false), m_simpleSnd(false), m_slot(1), m_view(0), m_vol(50), m_filter(0), m_fimgFc(0), m_fimgEff(-1), m_padSize(1), m_padOpIdx(1),
     m_editing(false), m_dragGrp(-1), m_lastFc(0), m_navKey(0) {
     m_fpsRun = m_fpsDraw = 0; m_fpsT = 0;
     setAttribute(Qt::WA_AcceptTouchEvents);
@@ -136,6 +137,8 @@ void EmuWidget::loadSettings() {
     m_stretch  = s.value("tstretch", true).toBool();     // Time-stretch audio (nada tetap saat emulasi melambat)
     const int oldSkip = s.value("skip", 0).toInt();       // lama: 0=Auto, 1=Mati, 2..4 = 1..3
     m_autoSkip = s.value("askip", oldSkip == 0).toBool();
+    m_noBlend  = s.value("noblend2", false).toBool();
+    m_simpleSnd = s.value("ssimple", false).toBool();
     m_skip     = s.value("skip2", oldSkip > 0 ? oldSkip - 1 : 0).toInt();   // 0=Mati, 1..3
     m_showPad  = s.value("pad", true).toBool();
     m_slot     = s.value("slot", 1).toInt();
@@ -175,7 +178,7 @@ void EmuWidget::loadSettings() {
 void EmuWidget::saveSettings() {
     QSettings s("NRetro", "NPSX");
     s.setValue("light", m_light); s.setValue("blend", m_blend); s.setValue("fastgpu", m_fastGpu); s.setValue("showfps", m_showFps);
-    s.setValue("bootlogo", m_bootlogo); s.setValue("tstretch", m_stretch); s.setValue("askip", m_autoSkip); s.setValue("skip2", m_skip); s.setValue("cpuclk", Core::get().cpuClock()); s.setValue("drc2", Core::get().dynarec());
+    s.setValue("bootlogo", m_bootlogo); s.setValue("tstretch", m_stretch); s.setValue("askip", m_autoSkip); s.setValue("skip2", m_skip); s.setValue("noblend2", m_noBlend); s.setValue("ssimple", m_simpleSnd); s.setValue("cpuclk", Core::get().cpuClock()); s.setValue("drc2", Core::get().dynarec());
     s.setValue("pad", m_showPad); s.setValue("slot", m_slot); s.setValue("view", m_view);
     s.setValue("vol2", m_vol); s.setValue("filter2", m_filter); s.setValue("psz", m_padSize); s.setValue("pop", m_padOpIdx);
     for (int g = 0; g < G_COUNT; ++g) {
@@ -196,6 +199,7 @@ void EmuWidget::applySettings() {
     c.setVar("pcsx_rearmed_gpu_unai_blending", m_blend ? "enabled" : "disabled");
     c.setVar("pcsx_rearmed_gpu_unai_old_renderer", m_fastGpu ? "enabled" : "disabled");
     c.setVar("pcsx_rearmed_show_bios_bootlogo", m_bootlogo ? "enabled" : "disabled");
+    c.setVar("pcsx_rearmed_spu_interpolation", m_simpleSnd ? "simple" : "gaussian");
     if (m_autoSkip) {
         c.setVar("pcsx_rearmed_frameskip_type", "auto");
         c.setVar("pcsx_rearmed_frameskip_interval", m_skip == 3 ? "3" : (m_skip == 2 ? "2" : "1"));   // Auto ON: batas maksimum lompat frame
@@ -502,6 +506,7 @@ void EmuWidget::buildPadPixmaps() {
 
 // ---------- menu ----------
 QString EmuWidget::pageTitle() const {
+    if (m_page == 6) return "CPU";
     if (m_page == 1) return "Video";
     if (m_page == 2) return "Audio";
     if (m_page == 3) return "Atur tombol";
@@ -514,7 +519,9 @@ void EmuWidget::layoutMenu() {
     m_items.clear();
     QList<int> ids;
     if (m_page == 0) {
-        ids << MI_RESUME << MI_SAVE << MI_LOAD << MI_SLOT << MI_VIDEO << MI_AUDIO << MI_CONTROLS << MI_EXIT;
+        ids << MI_RESUME << MI_SAVE << MI_LOAD << MI_SLOT << MI_CPU << MI_VIDEO << MI_AUDIO << MI_CONTROLS << MI_EXIT;
+    } else if (m_page == 6) {
+        ids << MI_NOBLEND << MI_SINTERP << MI_BACK;
     } else if (m_page == 1) {
         ids << MI_VIEW << MI_FILTER << MI_CLOCK << MI_DRC << MI_ASKIP << MI_SKIP << MI_FASTGPU << MI_FPS << MI_BOOT << MI_LIGHT << MI_BLEND << MI_BACK;
     } else if (m_page == 2) {
@@ -558,6 +565,9 @@ QString EmuWidget::itemText(int id) const {
     case MI_LOAD:     return QString("Muat state (slot ") + QString::number(m_slot) + ")" +
                              (QFile::exists(Core::get().statePath(m_slot)) ? "" : " - kosong");
     case MI_SLOT:     return QString("Slot state: ") + QString::number(m_slot);
+    case MI_CPU:      return "CPU  >";
+    case MI_NOBLEND:  return QString("Gambar 16-bit tanpa blending: ") + (m_noBlend ? "ON" : "OFF");
+    case MI_SINTERP:  return QString("Interpolasi suara simple: ") + (m_simpleSnd ? "ON" : "OFF");
     case MI_VIDEO:    return "Video  >";
     case MI_AUDIO:    return "Audio  >";
     case MI_CONTROLS: return "Atur tombol  >";
@@ -621,9 +631,10 @@ void EmuWidget::goPage(int page, int sel) {
 }
 
 void EmuWidget::backPage() {
-    if (m_page == 1) goPage(0, 4);
-    else if (m_page == 2) goPage(0, 5);
-    else if (m_page == 3) goPage(0, 6);
+    if (m_page == 6) goPage(0, 4);
+    else if (m_page == 1) goPage(0, 5);
+    else if (m_page == 2) goPage(0, 6);
+    else if (m_page == 3) goPage(0, 7);
     else if (m_page == 4) goPage(3, 0);
     else if (m_page == 5) goPage(3, 1);
 }
@@ -656,6 +667,9 @@ void EmuWidget::activate(int id) {
         else m_msg = QString("Slot ") + QString::number(m_slot) + " kosong / gagal dimuat";
         update(); return;
     case MI_SLOT:     m_slot = m_slot % 5 + 1; m_msg.clear(); break;
+    case MI_CPU:      goPage(6, 0); return;
+    case MI_NOBLEND:  m_noBlend = !m_noBlend; break;
+    case MI_SINTERP:  m_simpleSnd = !m_simpleSnd; break;
     case MI_VIDEO:    goPage(1, 0); return;
     case MI_AUDIO:    goPage(2, 0); return;
     case MI_CONTROLS: goPage(3, 0); return;
@@ -835,7 +849,7 @@ void EmuWidget::paintEvent(QPaintEvent*) {
         bool smooth = false;
         const QImage* img = filtered(f, r.size(), smooth);
         if (img->format() == QImage::Format_RGB16) {
-            p.setCompositionMode(QPainter::CompositionMode_Source);   // salin langsung, tanpa blending
+            if (m_noBlend) p.setCompositionMode(QPainter::CompositionMode_Source);   // salin langsung
             p.drawImage(r, *img);
             p.setCompositionMode(QPainter::CompositionMode_SourceOver);
         } else {

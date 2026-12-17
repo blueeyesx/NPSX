@@ -42,7 +42,7 @@ private:
     int m_waitAct;                  // >=0: menunggu penekanan tombol fisik untuk aksi ini
     QMap<int, unsigned> m_keymap;   // kode tombol fisik -> id joypad
     // Setelan (disimpan lewat QSettings)
-    bool m_light, m_blend, m_fastGpu, m_showFps, m_bootlogo, m_stretch; int m_skip; bool m_autoSkip; int m_slot, m_view, m_vol;
+    bool m_light, m_blend, m_fastGpu, m_showFps, m_bootlogo, m_stretch; int m_skip; bool m_autoSkip, m_noBlend, m_simpleSnd; int m_slot, m_view, m_vol;
     int m_filter;                   // filter video (FLT_*)
     QImage m_fimg; quint32 m_fimgFc; int m_fimgEff; QSize m_fimgSrc, m_fimgTgt;   // cache hasil filter
     int m_padSize, m_padOpIdx;      // ukuran & transparansi tombol layar

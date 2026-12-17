@@ -244,7 +244,7 @@ bool Core::load(const QString& iso, const QString& sys, const QString& save) {
     defVar(c.m_vars, "pcsx_rearmed_frameskip_type", "auto");
     defVar(c.m_vars, "pcsx_rearmed_frameskip_threshold", "33");
     c.m_vars["pcsx_rearmed_spu_reverb"] = "disabled";
-    c.m_vars["pcsx_rearmed_spu_interpolation"] = "simple";     // lebih ringan untuk ARM11 daripada gaussian
+    defVar(c.m_vars, "pcsx_rearmed_spu_interpolation", "gaussian");   // bisa diganti di menu CPU
     c.m_vars["pcsx_rearmed_dithering"] = "disabled";
     // Pencahayaan ON + fast_lighting agar warna rumput tetap hijau tetapi ringan di ARM11
     defVar(c.m_vars, "pcsx_rearmed_gpu_unai_lighting", "enabled");
