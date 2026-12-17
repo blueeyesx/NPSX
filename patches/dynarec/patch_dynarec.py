@@ -51,6 +51,14 @@ edit(nd / "new_dynarec.c", [
     ("  #elif defined(HAVE_LIBNX)\n  jitClose(&g_jit);",
      "  #elif defined(__SYMBIAN32__)\n  npsx_jit_free(ndrc);\n  ndrc = NULL;\n"
      "  #elif defined(HAVE_LIBNX)\n  jitClose(&g_jit);"),
+    # cabang langsung ke linkage (new_dyna_leave / jump_to_new_pc) jauh >32 MB dari TC di Symbian:
+    # pakai bentuk "cabang kebalikan melompati satu instruksi + far jump" seperti arm64
+    ("    #ifdef __aarch64__\n    emit_jeq(out + 4*2);\n    emit_far_jump(new_dyna_leave);",
+     "    #if defined(__aarch64__) || defined(__SYMBIAN32__)\n    emit_jeq(out + 4*2);\n    emit_far_jump(new_dyna_leave);"),
+    ("    #ifdef __aarch64__\n    emit_jl(out + 4*2);\n    emit_far_jump(new_dyna_leave);",
+     "    #if defined(__aarch64__) || defined(__SYMBIAN32__)\n    emit_jl(out + 4*2);\n    emit_far_jump(new_dyna_leave);"),
+    ("    #ifdef __aarch64__\n    emit_jeq(out + 4*2);\n    emit_far_jump(jump_to_new_pc);",
+     "    #if defined(__aarch64__) || defined(__SYMBIAN32__)\n    emit_jeq(out + 4*2);\n    emit_far_jump(jump_to_new_pc);"),
     ("static int noinline new_recompile_block(u_int addr)\n{\n",
      "static int noinline new_recompile_block(u_int addr)\n{\n"
      "  { static int npsx_n; if (npsx_n < 12) SysPrintf(\"recompile #%d @%08x\\n\", ++npsx_n, addr); }\n"),
