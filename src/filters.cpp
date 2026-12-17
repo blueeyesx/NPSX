@@ -445,7 +445,8 @@ static inline u32 dark(u32 c) {                  // ~62% kecerahan
     return 0xFF000000u | (((c >> 1) & 0x7F7F7Fu) + ((c >> 3) & 0x1F1F1Fu));
 }
 
-static void vividRow(const u32* r, u32* o, int w) {
+// Hitungan warna Vivid untuk satu piksel: kontras ringan + saturasi x1.48.
+static inline u32 vividCalc(u32 c) {
     static u8 lut[1536]; static bool init = false;     // kontras ringan + clamp, indeks = v + 512
     if (!init) {
         for (int i = 0; i < 1536; ++i) {
@@ -455,15 +456,41 @@ static void vividRow(const u32* r, u32* o, int w) {
         }
         init = true;
     }
-    for (int x = 0; x < w; ++x) {
-        u32 c = r[x];
-        int R = (c >> 16) & 255, G = (c >> 8) & 255, B = c & 255;
-        int l = (77 * R + 150 * G + 29 * B) >> 8;
-        R = l + (((R - l) * 380) >> 8); G = l + (((G - l) * 380) >> 8); B = l + (((B - l) * 380) >> 8);   // saturasi x1.48
-        if (R < -500) R = -500; if (R > 1000) R = 1000;
-        if (G < -500) G = -500; if (G > 1000) G = 1000;
-        if (B < -500) B = -500; if (B > 1000) B = 1000;
-        o[x] = 0xFF000000u | ((u32)lut[R + 512] << 16) | ((u32)lut[G + 512] << 8) | lut[B + 512];
+    int R = (c >> 16) & 255, G = (c >> 8) & 255, B = c & 255;
+    int l = (77 * R + 150 * G + 29 * B) >> 8;
+    R = l + (((R - l) * 380) >> 8); G = l + (((G - l) * 380) >> 8); B = l + (((B - l) * 380) >> 8);   // saturasi x1.48
+    if (R < -500) R = -500; if (R > 1000) R = 1000;
+    if (G < -500) G = -500; if (G > 1000) G = 1000;
+    if (B < -500) B = -500; if (B > 1000) B = 1000;
+    return 0xFF000000u | ((u32)lut[R + 512] << 16) | ((u32)lut[G + 512] << 8) | lut[B + 512];
+}
+
+// Tabel hasil Vivid untuk semua 32768 warna RGB555 (warna PSX memang 15-bit), dibuat sekali (128 KB).
+// Per piksel cukup satu pencarian tabel. Bila memori tidak cukup, jatuh kembali ke hitungan langsung.
+static u32* g_vividTab = 0;
+static bool g_vividTried = false;
+
+static void vividBuild() {
+    g_vividTried = true;
+    g_vividTab = (u32*)malloc(32768 * sizeof(u32));
+    if (!g_vividTab) return;
+    for (int i = 0; i < 32768; ++i) {
+        u32 r = (i >> 10) & 31, g = (i >> 5) & 31, b = i & 31;
+        r = (r << 3) | (r >> 2); g = (g << 3) | (g >> 2); b = (b << 3) | (b >> 2);
+        g_vividTab[i] = vividCalc((r << 16) | (g << 8) | b);
+    }
+}
+
+static void vividRow(const u32* r, u32* o, int w) {
+    if (!g_vividTried) vividBuild();
+    if (g_vividTab) {
+        const u32* t = g_vividTab;
+        for (int x = 0; x < w; ++x) {
+            u32 c = r[x];
+            o[x] = t[((c >> 9) & 0x7C00) | ((c >> 6) & 0x3E0) | ((c >> 3) & 31)];
+        }
+    } else {
+        for (int x = 0; x < w; ++x) o[x] = vividCalc(r[x]);
     }
 }
 
