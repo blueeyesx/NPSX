@@ -572,7 +572,7 @@ QString EmuWidget::itemText(int id) const {
     case MI_BOOT:     return QString("Logo BIOS*: ") + (m_bootlogo ? "ON" : "OFF");
     case MI_LIGHT:    return QString("Pencahayaan warna: ") + (m_light ? "ON" : "OFF");
     case MI_BLEND:    return QString("Transparansi (blending): ") + (m_blend ? "ON" : "OFF");
-    case MI_STRETCH:  return QString("Time-stretch: ") + (m_stretch ? "ON" : "OFF");
+    case MI_STRETCH:  return QString("Time-stretch (WSOLA): ") + (m_stretch ? "ON" : "OFF");
     case MI_VOL:      return QString("Volume: ") + QString::number(m_vol) + "%";
     case MI_VOLP:     return QString("Tingkat suara: ") + (m_vol == 0 ? "Mati" : m_vol == 10 ? "Kecil" : m_vol == 25 ? "Sedang" : m_vol == 50 ? "Tinggi" : "Manual");
     case MI_KEYS:     return "Atur tombol fisik  >";
