@@ -16,7 +16,7 @@ extern "C" void npsx_audio_set_stretch(int on);   // symbian_audio.cpp
 // id item menu
 enum {
     MI_RESUME = 0, MI_SAVE, MI_LOAD, MI_SLOT, MI_VIDEO, MI_AUDIO, MI_CONTROLS, MI_EXIT,  // halaman 0: Menu
-    MI_VIEW, MI_CLOCK, MI_DRC, MI_SKIP, MI_FASTGPU, MI_FPS, MI_BOOT, MI_LIGHT, MI_BLEND, MI_FILTER, MI_BACK, // halaman 1: Video
+    MI_VIEW, MI_CLOCK, MI_DRC, MI_ASKIP, MI_SKIP, MI_FASTGPU, MI_FPS, MI_BOOT, MI_LIGHT, MI_BLEND, MI_FILTER, MI_BACK, // halaman 1: Video
     MI_VOL, MI_VOLP, MI_STRETCH,                                                                        // halaman 2: Audio
     MI_KEYS, MI_PADMENU,                                                                  // halaman 3: Atur tombol
     MI_KEYRESET,                                                                          // halaman 4: Atur tombol fisik
@@ -114,7 +114,7 @@ static int stepVol(int v, int dir) {
 
 EmuWidget::EmuWidget(QWidget* p) : QWidget(p), m_next(0), m_showPad(true), m_menuOpen(false),
     m_touchSeen(false), m_sel(0), m_page(0), m_waitAct(-1), m_light(true), m_blend(false), m_fastGpu(true), m_showFps(false),
-    m_bootlogo(true), m_stretch(true), m_skip(0), m_slot(1), m_view(0), m_vol(50), m_filter(0), m_fimgFc(0), m_fimgEff(-1), m_padSize(1), m_padOpIdx(1),
+    m_bootlogo(true), m_stretch(true), m_skip(0), m_autoSkip(true), m_slot(1), m_view(0), m_vol(50), m_filter(0), m_fimgFc(0), m_fimgEff(-1), m_padSize(1), m_padOpIdx(1),
     m_editing(false), m_dragGrp(-1), m_lastFc(0), m_navKey(0) {
     m_fpsRun = m_fpsDraw = 0; m_fpsT = 0;
     setAttribute(Qt::WA_AcceptTouchEvents);
@@ -134,7 +134,9 @@ void EmuWidget::loadSettings() {
     m_fastGpu  = s.value("fastgpu", true).toBool();      // renderer GPU Unai cepat aktif secara default
     m_bootlogo = s.value("bootlogo", true).toBool();
     m_stretch  = s.value("tstretch", true).toBool();     // Time-stretch audio (nada tetap saat emulasi melambat)
-    m_skip     = s.value("skip", 0).toInt();
+    const int oldSkip = s.value("skip", 0).toInt();       // lama: 0=Auto, 1=Mati, 2..4 = 1..3
+    m_autoSkip = s.value("askip", oldSkip == 0).toBool();
+    m_skip     = s.value("skip2", oldSkip > 0 ? oldSkip - 1 : 0).toInt();   // 0=Mati, 1..3
     m_showPad  = s.value("pad", true).toBool();
     m_slot     = s.value("slot", 1).toInt();
     m_view     = s.value("view", 0).toInt();
@@ -156,7 +158,8 @@ void EmuWidget::loadSettings() {
     if (!s.contains("off/" + QString::number(G_L2) + "x"))    m_off[G_L2]    = m_off[G_L1];
     if (!s.contains("off/" + QString::number(G_R2) + "x"))    m_off[G_R2]    = m_off[G_R1];
     if (!s.contains("off/" + QString::number(G_START) + "x")) m_off[G_START] = m_off[G_SELECT];
-    if (m_skip < 0 || m_skip > 4) m_skip = 0;
+    if (m_skip < 0 || m_skip > 3) m_skip = 0;
+    if (m_autoSkip) m_skip = 1;
     if (m_slot < 1 || m_slot > 5) m_slot = 1;
     if (m_view < 0 || m_view > 2) m_view = 0;
     if (m_filter < 0 || m_filter >= FLT_COUNT) m_filter = 0;
@@ -172,7 +175,7 @@ void EmuWidget::loadSettings() {
 void EmuWidget::saveSettings() {
     QSettings s("NRetro", "NPSX");
     s.setValue("light", m_light); s.setValue("blend", m_blend); s.setValue("fastgpu", m_fastGpu); s.setValue("showfps", m_showFps);
-    s.setValue("bootlogo", m_bootlogo); s.setValue("tstretch", m_stretch); s.setValue("skip", m_skip); s.setValue("cpuclk", Core::get().cpuClock()); s.setValue("drc2", Core::get().dynarec());
+    s.setValue("bootlogo", m_bootlogo); s.setValue("tstretch", m_stretch); s.setValue("askip", m_autoSkip); s.setValue("skip2", m_skip); s.setValue("cpuclk", Core::get().cpuClock()); s.setValue("drc2", Core::get().dynarec());
     s.setValue("pad", m_showPad); s.setValue("slot", m_slot); s.setValue("view", m_view);
     s.setValue("vol2", m_vol); s.setValue("filter2", m_filter); s.setValue("psz", m_padSize); s.setValue("pop", m_padOpIdx);
     for (int g = 0; g < G_COUNT; ++g) {
@@ -193,13 +196,14 @@ void EmuWidget::applySettings() {
     c.setVar("pcsx_rearmed_gpu_unai_blending", m_blend ? "enabled" : "disabled");
     c.setVar("pcsx_rearmed_gpu_unai_old_renderer", m_fastGpu ? "enabled" : "disabled");
     c.setVar("pcsx_rearmed_show_bios_bootlogo", m_bootlogo ? "enabled" : "disabled");
-    switch (m_skip) {
-    case 0: c.setVar("pcsx_rearmed_frameskip_type", "auto"); break;
-    case 1: c.setVar("pcsx_rearmed_frameskip_type", "disabled"); break;
-    default:
+    if (m_autoSkip) {
+        c.setVar("pcsx_rearmed_frameskip_type", "auto");
+        c.setVar("pcsx_rearmed_frameskip_interval", "1");   // Auto ON: maksimal lompat 1 frame
+    } else if (m_skip == 0) {
+        c.setVar("pcsx_rearmed_frameskip_type", "disabled");
+    } else {
         c.setVar("pcsx_rearmed_frameskip_type", "fixed_interval");
-        c.setVar("pcsx_rearmed_frameskip_interval", m_skip == 2 ? "1" : (m_skip == 3 ? "2" : "3"));
-        break;
+        c.setVar("pcsx_rearmed_frameskip_interval", m_skip == 1 ? "1" : (m_skip == 2 ? "2" : "3"));
     }
 }
 
@@ -512,7 +516,7 @@ void EmuWidget::layoutMenu() {
     if (m_page == 0) {
         ids << MI_RESUME << MI_SAVE << MI_LOAD << MI_SLOT << MI_VIDEO << MI_AUDIO << MI_CONTROLS << MI_EXIT;
     } else if (m_page == 1) {
-        ids << MI_VIEW << MI_FILTER << MI_CLOCK << MI_DRC << MI_SKIP << MI_FASTGPU << MI_FPS << MI_BOOT << MI_LIGHT << MI_BLEND << MI_BACK;
+        ids << MI_VIEW << MI_FILTER << MI_CLOCK << MI_DRC << MI_ASKIP << MI_SKIP << MI_FASTGPU << MI_FPS << MI_BOOT << MI_LIGHT << MI_BLEND << MI_BACK;
     } else if (m_page == 2) {
         ids << MI_VOLP << MI_VOL << MI_STRETCH << MI_BACK;
     } else if (m_page == 3) {
@@ -531,7 +535,7 @@ void EmuWidget::layoutMenu() {
     int total = rh * rows;
     int pw = W * 9 / 10;
     int x = (W - pw) / 2;
-    int y0 = (H - total - 78) / 2 + 34;
+    int y0 = qMax(34, (H - total - 78) / 2 + 34);   // judul panel tidak terpotong
     int colW = (pw - 16) / cols;
     for (int i = 0; i < n; ++i) {
         int col = i / rows, row = i % rows;
@@ -564,8 +568,9 @@ QString EmuWidget::itemText(int id) const {
     case MI_FILTER:   return QString("Filter: ") + fltName(m_filter);
     case MI_DRC:      return QString("Dynarec CPU: ") + (!Core::get().dynarecSupported() ? "tidak tersedia" : (Core::get().dynarec() ? "ON" : (Core::get().dynarecCrashed() ? "OFF (crash terdeteksi)" : "OFF")));
     case MI_CLOCK:    return QString("CPU Clock PSX: ") + QString::number(Core::get().cpuClock()) + "%";
+    case MI_ASKIP:    return QString("Frameskip Auto: ") + (m_autoSkip ? "ON" : "OFF");
     case MI_SKIP: {
-        const char* n[5] = { "Auto", "Mati", "1", "2", "3" };
+        const char* n[4] = { "Mati", "1", "2", "3" };
         return QString("Frameskip: ") + n[m_skip]; }
     case MI_FASTGPU:  return QString("Render cepat: ") + (m_fastGpu ? "ON" : "OFF");
     case MI_FPS:      return QString("Tampilkan FPS: ") + (m_showFps ? "ON" : "OFF");
@@ -679,7 +684,10 @@ void EmuWidget::activate(int id) {
     case MI_FASTGPU:  m_fastGpu = !m_fastGpu; break;
     case MI_FPS:      m_showFps = !m_showFps; m_fpsT = 0; m_pmFps = QPixmap(); break;
     case MI_BOOT:     m_bootlogo = !m_bootlogo; break;
-    case MI_SKIP:     m_skip = (m_skip + 1) % 5; break;
+    case MI_ASKIP:    m_autoSkip = !m_autoSkip; if (m_autoSkip) m_skip = 1; break;
+    case MI_SKIP:     // memilih nilai manual otomatis mematikan Auto
+        if (m_autoSkip) m_autoSkip = false; else m_skip = (m_skip + 1) % 4;
+        break;
     case MI_CLOCK:    Core::get().setCpuClock(stepCpuClock(Core::get().cpuClock(), 1)); break;
     case MI_DRC:      Core::get().setDynarec(!Core::get().dynarec()); break;
     case MI_EXIT:     saveSettings(); stop(); emit exited(); return;
