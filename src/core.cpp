@@ -200,7 +200,14 @@ bool Core::dynarecSupported() const {
 
 void Core::setDynarec(bool on) {
     m_dynarec = on;
-    setVar("pcsx_rearmed_drc", (on && dynarecSupported()) ? "enabled" : "disabled");
+    bool useDrc = on && dynarecSupported();
+    if (m_running) {                                   // diaktifkan saat game berjalan: pasang guard juga
+        if (useDrc && !m_drcGuard) {
+            QFile g(guardPath()); if (g.open(QIODevice::WriteOnly)) { g.write("1"); g.close(); }
+            m_drcGuard = true; m_okFrames = 0; logPrint("dynarec dinyalakan saat game berjalan");
+        } else if (!useDrc && m_drcGuard) { QFile::remove(guardPath()); m_drcGuard = false; }
+    }
+    setVar("pcsx_rearmed_drc", useDrc ? "enabled" : "disabled");
 }
 
 bool Core::load(const QString& iso, const QString& sys, const QString& save) {
