@@ -19,7 +19,6 @@ symbian {
     # Static lib core hasil build patch symbian-platform
     MMP_RULES += "STATICLIBRARY pcsx_rearmed_libretro_symbian.lib"
     LIBS += -llibc -llibm
-    LIBS += -lws32 -lcone -lfbscli -lbitgdi -lscdv -lgdi
     INCLUDEPATH += $$PWD/core/include
     ICON = icon.svg
     DEPLOYMENT.display_name = NPSX
@@ -28,5 +27,5 @@ symbian {
     DEPLOYMENT += npsx_deployment
 }
 
-SOURCES += src/main.cpp src/core.cpp src/emuwidget.cpp src/coverflow.cpp src/library.cpp src/unwind_stubs.cpp src/filters.cpp src/dsa.cpp
-HEADERS += src/dsa.h src/filters.h src/core.h src/emuwidget.h src/coverflow.h src/library.h
+SOURCES += src/main.cpp src/core.cpp src/emuwidget.cpp src/coverflow.cpp src/library.cpp src/unwind_stubs.cpp src/filters.cpp
+HEADERS += src/filters.h src/core.h src/emuwidget.h src/coverflow.h src/library.h
