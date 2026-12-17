@@ -27,5 +27,5 @@ symbian {
     DEPLOYMENT += npsx_deployment
 }
 
-SOURCES += src/main.cpp src/core.cpp src/emuwidget.cpp src/coverflow.cpp src/library.cpp src/unwind_stubs.cpp src/filters.cpp
+SOURCES += src/main.cpp src/core.cpp src/emuwidget.cpp src/coverflow.cpp src/library.cpp src/unwind_stubs.cpp src/filters.cpp src/symbian_jit.cpp
 HEADERS += src/filters.h src/core.h src/emuwidget.h src/coverflow.h src/library.h
