@@ -51,6 +51,9 @@ edit(nd / "new_dynarec.c", [
     ("  #elif defined(HAVE_LIBNX)\n  jitClose(&g_jit);",
      "  #elif defined(__SYMBIAN32__)\n  npsx_jit_free(ndrc);\n  ndrc = NULL;\n"
      "  #elif defined(HAVE_LIBNX)\n  jitClose(&g_jit);"),
+    ("static int noinline new_recompile_block(u_int addr)\n{\n",
+     "static int noinline new_recompile_block(u_int addr)\n{\n"
+     "  { static int npsx_n; if (npsx_n < 12) SysPrintf(\"recompile #%d @%08x\\n\", ++npsx_n, addr); }\n"),
     ("#if defined(_SC_PAGESIZE) && !defined(HAVE_LIBNX)",
      "#if defined(_SC_PAGESIZE) && !defined(HAVE_LIBNX) && !defined(__SYMBIAN32__)"),
 ])
