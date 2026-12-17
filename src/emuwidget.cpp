@@ -159,7 +159,7 @@ void EmuWidget::loadSettings() {
     if (!s.contains("off/" + QString::number(G_R2) + "x"))    m_off[G_R2]    = m_off[G_R1];
     if (!s.contains("off/" + QString::number(G_START) + "x")) m_off[G_START] = m_off[G_SELECT];
     if (m_skip < 0 || m_skip > 3) m_skip = 0;
-    if (m_autoSkip) m_skip = 1;
+    if (m_autoSkip && m_skip == 0) m_skip = 1;
     if (m_slot < 1 || m_slot > 5) m_slot = 1;
     if (m_view < 0 || m_view > 2) m_view = 0;
     if (m_filter < 0 || m_filter >= FLT_COUNT) m_filter = 0;
@@ -198,7 +198,7 @@ void EmuWidget::applySettings() {
     c.setVar("pcsx_rearmed_show_bios_bootlogo", m_bootlogo ? "enabled" : "disabled");
     if (m_autoSkip) {
         c.setVar("pcsx_rearmed_frameskip_type", "auto");
-        c.setVar("pcsx_rearmed_frameskip_interval", "1");   // Auto ON: maksimal lompat 1 frame
+        c.setVar("pcsx_rearmed_frameskip_interval", m_skip == 3 ? "3" : (m_skip == 2 ? "2" : "1"));   // Auto ON: batas maksimum lompat frame
     } else if (m_skip == 0) {
         c.setVar("pcsx_rearmed_frameskip_type", "disabled");
     } else {
@@ -685,8 +685,8 @@ void EmuWidget::activate(int id) {
     case MI_FPS:      m_showFps = !m_showFps; m_fpsT = 0; m_pmFps = QPixmap(); break;
     case MI_BOOT:     m_bootlogo = !m_bootlogo; break;
     case MI_ASKIP:    m_autoSkip = !m_autoSkip; if (m_autoSkip) m_skip = 1; break;
-    case MI_SKIP:     // memilih nilai manual otomatis mematikan Auto
-        if (m_autoSkip) m_autoSkip = false; else m_skip = (m_skip + 1) % 4;
+    case MI_SKIP:     // Auto ON: maksimum 1..3; Auto OFF: Mati, 1..3
+        m_skip = m_autoSkip ? (m_skip % 3) + 1 : (m_skip + 1) % 4;
         break;
     case MI_CLOCK:    Core::get().setCpuClock(stepCpuClock(Core::get().cpuClock(), 1)); break;
     case MI_DRC:      Core::get().setDynarec(!Core::get().dynarec()); break;
@@ -835,7 +835,9 @@ void EmuWidget::paintEvent(QPaintEvent*) {
         bool smooth = false;
         const QImage* img = filtered(f, r.size(), smooth);
         if (img->format() == QImage::Format_RGB16) {
+            p.setCompositionMode(QPainter::CompositionMode_Source);   // salin langsung, tanpa blending
             p.drawImage(r, *img);
+            p.setCompositionMode(QPainter::CompositionMode_SourceOver);
         } else {
             p.setCompositionMode(QPainter::CompositionMode_Source);
             if (smooth) p.setRenderHint(QPainter::SmoothPixmapTransform, true);   // 3x/4x -> ukuran layar
