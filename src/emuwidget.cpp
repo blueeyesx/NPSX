@@ -115,7 +115,7 @@ static int stepVol(int v, int dir) {
 
 EmuWidget::EmuWidget(QWidget* p) : QWidget(p), m_next(0), m_showPad(true), m_menuOpen(false),
     m_touchSeen(false), m_sel(0), m_page(0), m_waitAct(-1), m_light(true), m_blend(false), m_fastGpu(true), m_showFps(false),
-    m_bootlogo(true), m_stretch(true), m_skip(0), m_autoSkip(true), m_noBlend(false), m_simpleSnd(false), m_slot(1), m_view(0), m_vol(50), m_filter(0), m_fimgFc(0), m_fimgEff(-1), m_padSize(1), m_padOpIdx(1),
+    m_bootlogo(true), m_stretch(true), m_skip(0), m_autoSkip(true), m_noBlend(true), m_simpleSnd(false), m_slot(1), m_view(0), m_vol(50), m_filter(0), m_fimgFc(0), m_fimgEff(-1), m_padSize(1), m_padOpIdx(1),
     m_editing(false), m_dragGrp(-1), m_lastFc(0), m_navKey(0) {
     m_fpsRun = m_fpsDraw = 0; m_fpsT = 0;
     setAttribute(Qt::WA_AcceptTouchEvents);
@@ -137,7 +137,7 @@ void EmuWidget::loadSettings() {
     m_stretch  = s.value("tstretch", true).toBool();     // Time-stretch audio (nada tetap saat emulasi melambat)
     const int oldSkip = s.value("skip", 0).toInt();       // lama: 0=Auto, 1=Mati, 2..4 = 1..3
     m_autoSkip = s.value("askip", oldSkip == 0).toBool();
-    m_noBlend  = s.value("noblend2", false).toBool();
+    m_noBlend  = s.value("noblend3", true).toBool();
     m_simpleSnd = s.value("ssimple", false).toBool();
     m_skip     = s.value("skip2", oldSkip > 0 ? oldSkip - 1 : 0).toInt();   // 0=Mati, 1..3
     m_showPad  = s.value("pad", true).toBool();
@@ -178,7 +178,7 @@ void EmuWidget::loadSettings() {
 void EmuWidget::saveSettings() {
     QSettings s("NRetro", "NPSX");
     s.setValue("light", m_light); s.setValue("blend", m_blend); s.setValue("fastgpu", m_fastGpu); s.setValue("showfps", m_showFps);
-    s.setValue("bootlogo", m_bootlogo); s.setValue("tstretch", m_stretch); s.setValue("askip", m_autoSkip); s.setValue("skip2", m_skip); s.setValue("noblend2", m_noBlend); s.setValue("ssimple", m_simpleSnd); s.setValue("cpuclk", Core::get().cpuClock()); s.setValue("drc2", Core::get().dynarec());
+    s.setValue("bootlogo", m_bootlogo); s.setValue("tstretch", m_stretch); s.setValue("askip", m_autoSkip); s.setValue("skip2", m_skip); s.setValue("noblend3", m_noBlend); s.setValue("ssimple", m_simpleSnd); s.setValue("cpuclk", Core::get().cpuClock()); s.setValue("drc2", Core::get().dynarec());
     s.setValue("pad", m_showPad); s.setValue("slot", m_slot); s.setValue("view", m_view);
     s.setValue("vol2", m_vol); s.setValue("filter2", m_filter); s.setValue("psz", m_padSize); s.setValue("pop", m_padOpIdx);
     for (int g = 0; g < G_COUNT; ++g) {
