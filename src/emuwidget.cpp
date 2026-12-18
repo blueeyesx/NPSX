@@ -197,6 +197,7 @@ void EmuWidget::applySettings() {
     c.setCpuClock(c.cpuClock());
     c.setRgb16(m_view <= 1 || m_view == 3);
     c.setNative(m_view >= 3);
+    c.setBilinear(m_view == 2);
     c.setFull32(m_view == 0 || m_view == 2);                        // 4:3: hindari konversi ulang oleh Qt
     c.setBoot16(m_noBlend);                         // khusus BIOS: 16-bit walau tampilan 32-bit
     c.setRaw(m_filter != FLT_NONE);                 // filter butuh frame asli (resolusi PSX, RGB32)
@@ -578,7 +579,7 @@ QString EmuWidget::itemText(int id) const {
     case MI_CONTROLS: return "Atur tombol  >";
     case MI_EXIT:     return "Keluar ke daftar game";
     case MI_VIEW: {
-        const char* v[5] = { "4:3 (16-bit)", "4:3 (16-bit) Native", "4:3 (32-bit)", "1:1 (16-bit)", "1:1 (32-bit)" };
+        const char* v[5] = { "4:3 (32-bit)", "4:3 (16-bit) Native", "4:3 (32-bit) + Bilinear", "1:1 (16-bit)", "1:1 (32-bit)" };
         return QString("Tampilan: ") + v[m_view]; }
     case MI_FILTER:   return QString("Filter: ") + fltName(m_filter);
     case MI_DRC:      return QString("Dynarec CPU: ") + (!Core::get().dynarecSupported() ? "tidak tersedia" : (Core::get().dynarec() ? "ON" : (Core::get().dynarecCrashed() ? "OFF (crash terdeteksi)" : "OFF")));

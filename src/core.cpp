@@ -90,6 +90,48 @@ static inline quint32 rgb565to32(quint32 a) {
     return 0xFF000000u | x | ((x >> 5) & 0x070007u) | ((x >> 6) & 0x000300u);
 }
 
+// Perbesar 320x240 RGB565 -> 640x480 RGB32 dengan bilinear (faktor 2, pusat piksel setengah-bergeser).
+// Horizontal dulu ke 3 baris sementara, lalu campur vertikal 3:1 (SWAR per kanal, tanpa pembagian).
+static void bilinear2xRgb565(const char* src, size_t pitch, char* dst, size_t dstPitch) {
+    static quint32 hb[3][640];
+    static quint32 row32[320];
+    const quint32 M = 0x003F3F3Fu;
+    int ip = 0, ic = 1, in = 2;                   // indeks prev, cur, next
+    // H(j): baris j disaring horizontal ke hb[slot]
+    #define NPSX_HROW(J, SLOT) { \
+        const quint16* s16 = (const quint16*)(src + (size_t)(J) * pitch); \
+        for (int x = 0; x < 320; ++x) row32[x] = rgb565to32(s16[x]); \
+        quint32* o = hb[SLOT]; \
+        for (int x = 0; x < 320; ++x) { \
+            const quint32 s = row32[x]; \
+            const quint32 l = x ? row32[x - 1] : s; \
+            const quint32 r = x < 319 ? row32[x + 1] : s; \
+            const quint32 b = s - ((s >> 2) & M); \
+            o[2 * x]     = b + ((l >> 2) & M); \
+            o[2 * x + 1] = b + ((r >> 2) & M); \
+        } }
+    NPSX_HROW(0, ic);
+    NPSX_HROW(1, in);
+    for (int j = 0; j < 240; ++j) {
+        const quint32* prev = (j == 0) ? hb[ic] : hb[ip];
+        const quint32* cur  = hb[ic];
+        const quint32* next = (j == 239) ? hb[ic] : hb[in];
+        quint32* d0 = (quint32*)(dst + (size_t)(2 * j) * dstPitch);
+        quint32* d1 = (quint32*)(dst + (size_t)(2 * j + 1) * dstPitch);
+        for (int x = 0; x < 640; ++x) {
+            const quint32 a = cur[x];
+            const quint32 b = a - ((a >> 2) & M);
+            d0[x] = b + ((prev[x] >> 2) & M);
+            d1[x] = b + ((next[x] >> 2) & M);
+        }
+        if (j < 239) {
+            const int t = ip; ip = ic; ic = in; in = t;      // geser: prev<-cur, cur<-next
+            if (j + 2 < 240) NPSX_HROW(j + 2, in);
+        }
+    }
+    #undef NPSX_HROW
+}
+
 void Core::videoCb(const void* d, unsigned w, unsigned h, size_t pitch) {
     if (!d) return;                                   // frame di-skip oleh core
     Core& c = get();
@@ -100,7 +142,14 @@ void Core::videoCb(const void* d, unsigned w, unsigned h, size_t pitch) {
         if (c.m_bootCount > 1800) c.m_inBoot = false;   // pengaman (game yang tetap hi-res)
     }
     const bool use16 = c.m_rgb16 || (c.m_boot16 && c.m_inBoot);
-    if (c.m_fmt != RETRO_PIXEL_FORMAT_XRGB8888 && use16 && !c.m_raw && c.m_full32 && w && h && w <= 640 && h <= 480) {
+    if (c.m_bilinear && c.m_fmt != RETRO_PIXEL_FORMAT_XRGB8888 && !c.m_raw && w == 320 && h == 240) {
+        if (c.m_frame.width() != 640 || c.m_frame.height() != 480 || c.m_frame.format() != QImage::Format_RGB32)
+            c.m_frame = QImage(640, 480, QImage::Format_RGB32);
+        bilinear2xRgb565((const char*)d, pitch, (char*)c.m_frame.bits(), (size_t)c.m_frame.bytesPerLine());
+        c.m_frames++;
+        return;
+    }
+    if (c.m_fmt != RETRO_PIXEL_FORMAT_XRGB8888 && !c.m_raw && c.m_full32 && w && h && w <= 640 && h <= 480) {
         // Satu kali proses: konversi + perbesar ke 640x480, sehingga Qt tinggal menyalin 1:1
         if (c.m_frame.width() != 640 || c.m_frame.height() != 480 || c.m_frame.format() != QImage::Format_RGB32)
             c.m_frame = QImage(640, 480, QImage::Format_RGB32);
