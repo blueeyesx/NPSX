@@ -22,6 +22,7 @@ public:
     // Multitouch asli Symbian: dipanggil dari QApplication::symbianEventFilter (main.cpp).
     // kind: 0 = jari turun, 1 = geser, 2 = angkat; num = nomor jari; x,y = koordinat jendela.
     static void nativePointer(int num, int kind, int x, int y);
+    static void nativeKey(int type, int scan, int repeats);   // diagnostik: tombol fisik mentah dari window server
     bool start(const QString& path);
     void stop();
 signals: void exited();      // kembali ke daftar game

@@ -15,6 +15,10 @@ public:
     bool symbianEventFilter(const QSymbianEvent* ev) {
         if (ev && ev->type() == QSymbianEvent::WindowServerEvent) {
             const TWsEvent* we = ev->windowServerEvent();
+            if (we && (we->Type() == EEventKey || we->Type() == EEventKeyDown || we->Type() == EEventKeyUp)) {
+                const TKeyEvent* ke = we->Key();
+                EmuWidget::nativeKey((int)we->Type(), ke ? ke->iScanCode : -1, ke ? ke->iRepeats : 0);
+            }
             if (we && we->Type() == EEventPointer) {
                 TPointerEvent* pe = we->Pointer();
                 int num = 0;
@@ -59,6 +63,10 @@ int main(int argc, char** argv) {
     Shell s;
 #ifdef SYMBIAN_BUILD
     s.setAttribute(Qt::WA_LockLandscapeOrientation, true);
+    // Jendela utama HARUS menerima event sentuh sebelum dibuat/ditampilkan, supaya Qt mendaftarkan
+    // multitouch (advanced pointers) di window server. Kalau baru diaktifkan setelah jendela tampil,
+    // hanya jari pertama yang sampai (sama seperti gpSP4Cute yang memasangnya di jendela utamanya).
+    s.setAttribute(Qt::WA_AcceptTouchEvents);
     s.showFullScreen();
 #else
     s.resize(640, 360); s.show();

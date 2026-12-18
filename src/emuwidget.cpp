@@ -311,16 +311,9 @@ bool EmuWidget::start(const QString& path) {
     m_lastFc = Core::get().frameCount();
     m_t.start(1);
     setFocus();
-#ifdef SYMBIAN_BUILD
-    // Minta window server mengirim semua jari (advanced pointer). Tanpa ini hanya 1 jari yang sampai.
-    {
-        CCoeControl* ctl = reinterpret_cast<CCoeControl*>(window()->winId());
-        if (ctl && ctl->DrawableWindow()) {
-            static_cast<RWindowBase*>(ctl->DrawableWindow())->EnableAdvancedPointers();
-            npsx_log("advanced pointers: diaktifkan");
-        } else npsx_log("advanced pointers: window tidak ditemukan");
-    }
-#endif
+    // Tombol fisik hanya sampai ke widget yang fokus di jendela aktif (seperti gpSP4Cute).
+    window()->activateWindow();
+    setFocus(Qt::ActiveWindowFocusReason);
     layoutButtons(); buildPadPixmaps(); layoutMenu();
     return true;
 }
@@ -1056,6 +1049,13 @@ void EmuWidget::paintEvent(QPaintEvent*) {
     }
 }
 
+void EmuWidget::nativeKey(int type, int scan, int repeats) {
+    static int n = 0;
+    if (n >= 120) return;
+    ++n;
+    npsx_log("RAWKEY type=%d scan=0x%x rep=%d jariAktif=%d", type, scan, repeats, s_inst ? s_inst->m_nat.size() : -1);
+}
+
 void EmuWidget::nativePointer(int num, int kind, int x, int y) {
     if (s_inst) s_inst->onNativePointer(num, kind, QPoint(x, y));
 }
@@ -1171,6 +1171,7 @@ bool EmuWidget::event(QEvent* e) {
         applyTouch(m_tpts.values());
         return true;
     }
+    if (t == QEvent::Show) { window()->activateWindow(); setFocus(Qt::ActiveWindowFocusReason); }
     if (t == QEvent::Resize) { layoutButtons(); buildPadPixmaps(); layoutMenu(); }
     return QWidget::event(e);
 }
@@ -1221,6 +1222,7 @@ void EmuWidget::navTick() {
 
 void EmuWidget::keyPressEvent(QKeyEvent* e) {
     int k = e->key();
+    { static int kn = 0; if (kn < 120) { ++kn; npsx_log("QTKEY press key=0x%x rep=%d jariAktif=%d", k, (int)e->isAutoRepeat(), m_nat.size()); } }
     bool reserved = (k == Qt::Key_Backspace || k == Qt::Key_Escape || k == Qt::Key_Menu);
 
     if (m_editing) {
