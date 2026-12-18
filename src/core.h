@@ -49,6 +49,8 @@ public:
     bool saveState(int slot);
     bool loadState(int slot);
     // ubah opsi core (berlaku langsung saat game berjalan, ditandai dirty)
+    // Frameskip 1.5: interval core digilir 1 <-> 2 tiap frame yang digambar (rata-rata 1,5 frame dilompati)
+    void setHalfSkip(bool on) { m_halfSkip = on; m_hsToggle = false; }
     void setVar(const char* k, const char* v) { m_vars[QByteArray(k)] = QByteArray(v); m_dirty = true; }
 
     // callback libretro (public krn dipanggil C)
@@ -59,7 +61,8 @@ public:
     static void pollCb();
     static int16_t inputCb(unsigned port, unsigned dev, unsigned idx, unsigned id);
 private:
-    Core() : m_running(false), m_fmt(RETRO_PIXEL_FORMAT_RGB565), m_fps(60.0), m_dirty(false), m_rgb16(true), m_raw(false), m_native(false), m_full32(false), m_bilinear(false), m_boot16(false), m_inBoot(false), m_seenHi(false), m_bootCount(0), m_frames(0), m_absCb(0), m_vol(50), m_cpuClk(50), m_dynarec(false), m_drcGuard(false), m_drcCrashed(false), m_okFrames(0) { for(int i=0;i<16;i++) m_pad[i]=0; }
+    Core() : m_running(false), m_fmt(RETRO_PIXEL_FORMAT_RGB565), m_fps(60.0), m_dirty(false), m_rgb16(true), m_raw(false), m_native(false), m_full32(false), m_bilinear(false), m_boot16(false), m_inBoot(false), m_seenHi(false), m_bootCount(0), m_frames(0), m_absCb(0), m_vol(50), m_cpuClk(50), m_dynarec(false), m_drcGuard(false), m_drcCrashed(false), m_okFrames(0), m_halfSkip(false), m_hsToggle(false) { for(int i=0;i<16;i++) m_pad[i]=0; }
+    bool m_halfSkip, m_hsToggle;
     bool m_running; int m_fmt; double m_fps; bool m_dirty; bool m_rgb16; bool m_raw;
     bool m_native; bool m_full32; bool m_bilinear; bool m_boot16; bool m_inBoot; bool m_seenHi; int m_bootCount;
     quint32 m_frames; QString m_stateName;

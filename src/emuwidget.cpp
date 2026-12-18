@@ -207,7 +207,7 @@ void EmuWidget::loadSettings() {
     m_macroFn[0] = s.value("mfn0", (int)RETRO_DEVICE_ID_JOYPAD_A).toInt();
     m_macroFn[1] = s.value("mfn1", -1).toInt();
     for (int i = 0; i < 2; ++i) { if (macroIndex(m_macroFn[i]) < 0) m_macroFn[i] = (i == 0 ? (int)RETRO_DEVICE_ID_JOYPAD_A : -1); m_macroOn[i] = false; }
-    if (m_skip < 0 || m_skip > 3) m_skip = 0;
+    if (m_skip < 0 || m_skip > 4) m_skip = 0;
     if (m_autoSkip && m_skip == 0) m_skip = 1;
     if (m_slot < 1 || m_slot > 5) m_slot = 1;
     if (m_view < 0 || m_view > 4) m_view = 0;
@@ -251,6 +251,7 @@ void EmuWidget::applySettings() {
     c.setVar("pcsx_rearmed_gpu_unai_old_renderer", m_fastGpu ? "enabled" : "disabled");
     c.setVar("pcsx_rearmed_show_bios_bootlogo", m_bootlogo ? "enabled" : "disabled");
     c.setVar("pcsx_rearmed_spu_interpolation", m_simpleSnd ? "simple" : "gaussian");
+    c.setHalfSkip(m_skip == 4);          // 4 = Frameskip 1.5 (Auto: batas maksimum digilir 1 <-> 2)
     if (m_autoSkip) {
         c.setVar("pcsx_rearmed_frameskip_type", "auto");
         c.setVar("pcsx_rearmed_frameskip_interval", m_skip == 3 ? "3" : (m_skip == 2 ? "2" : "1"));   // Auto ON: batas maksimum lompat frame
@@ -258,7 +259,7 @@ void EmuWidget::applySettings() {
         c.setVar("pcsx_rearmed_frameskip_type", "disabled");
     } else {
         c.setVar("pcsx_rearmed_frameskip_type", "fixed_interval");
-        c.setVar("pcsx_rearmed_frameskip_interval", m_skip == 1 ? "1" : (m_skip == 2 ? "2" : "3"));
+        c.setVar("pcsx_rearmed_frameskip_interval", (m_skip == 1 || m_skip == 4) ? "1" : (m_skip == 2 ? "2" : "3"));
     }
 }
 
@@ -716,7 +717,7 @@ QString EmuWidget::itemText(int id) const {
     case MI_CLOCK:    return QString("CPU Clock PSX: ") + QString::number(Core::get().cpuClock()) + "%";
     case MI_ASKIP:    return QString("Frameskip Auto: ") + (m_autoSkip ? "ON" : "OFF");
     case MI_SKIP: {
-        const char* n[4] = { "Mati", "1", "2", "3" };
+        const char* n[5] = { "Mati", "1", "2", "3", "1.5" };
         return QString("Frameskip: ") + n[m_skip]; }
     case MI_FASTGPU:  return QString("Render cepat: ") + (m_fastGpu ? "ON" : "OFF");
     case MI_FPS:      return QString("Tampilkan FPS: ") + (m_showFps ? "ON" : "OFF");
@@ -842,9 +843,13 @@ void EmuWidget::activate(int id) {
     case MI_FPS:      m_showFps = !m_showFps; m_fpsT = 0; m_pmFps = QPixmap(); break;
     case MI_BOOT:     m_bootlogo = !m_bootlogo; break;
     case MI_ASKIP:    m_autoSkip = !m_autoSkip; if (m_autoSkip) m_skip = 1; break;
-    case MI_SKIP:     // Auto ON: maksimum 1..3; Auto OFF: Mati, 1..3
-        m_skip = m_autoSkip ? (m_skip % 3) + 1 : (m_skip + 1) % 4;
-        break;
+    case MI_SKIP: {   // Auto ON: maksimum 1, 1.5, 2, 3; Auto OFF: Mati, 1, 1.5, 2, 3
+        static const int ORDER[5] = { 0, 1, 4, 2, 3 };       // Auto OFF: Mati, 1, 1.5, 2, 3
+        static const int AORDER[4] = { 1, 4, 2, 3 };         // Auto ON : 1, 1.5, 2, 3
+        const int* o = m_autoSkip ? AORDER : ORDER; const int n = m_autoSkip ? 4 : 5;
+        int k = 0; while (k < n && o[k] != m_skip) ++k;
+        m_skip = o[(k + 1) % n];
+        break; }
     case MI_CLOCK:    Core::get().setCpuClock(stepCpuClock(Core::get().cpuClock(), 1)); break;
     case MI_DRC:      Core::get().setDynarec(!Core::get().dynarec()); break;
     case MI_EXIT:     saveSettings(); stop(); emit exited(); return;

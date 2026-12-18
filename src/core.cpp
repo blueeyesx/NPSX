@@ -141,6 +141,7 @@ static void bilinear2xRgb565(const char* src, size_t pitch, char* dst, size_t ds
 void Core::videoCb(const void* d, unsigned w, unsigned h, size_t pitch) {
     if (!d) return;                                   // frame di-skip oleh core
     Core& c = get();
+    if (c.m_halfSkip) { c.m_hsToggle = !c.m_hsToggle; c.setVar("pcsx_rearmed_frameskip_interval", c.m_hsToggle ? "2" : "1"); }
     if (c.m_inBoot) {   // BIOS dianggap selesai saat layar 640 kembali ke resolusi game
         ++c.m_bootCount;
         if (w >= 512 && h > 256) c.m_seenHi = true;
