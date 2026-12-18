@@ -18,7 +18,7 @@ symbian {
 
     # Static lib core hasil build patch symbian-platform
     MMP_RULES += "STATICLIBRARY pcsx_rearmed_libretro_symbian.lib"
-    LIBS += -llibc -llibm -lmediaclientaudiostream
+    LIBS += -llibc -llibm -lmediaclientaudiostream -lws32 -lcone
     INCLUDEPATH += $$MW_LAYER_SYSTEMINCLUDE
     INCLUDEPATH += $$PWD/core/include
     ICON = icon.svg
