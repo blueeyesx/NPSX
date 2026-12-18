@@ -197,7 +197,7 @@ void EmuWidget::applySettings() {
     c.setCpuClock(c.cpuClock());
     c.setRgb16(m_view <= 1 || m_view == 3);
     c.setNative(m_view >= 3);
-    c.setBilinear(false);   // bilinear kini dikerjakan Qt saat menggambar (cara yang sama dengan 4:3 (32-bit))
+    c.setBilinear(m_view == 2);
     c.setFull32(false);   // jalur 640x480 32-bit buatan sendiri terbukti lebih lambat dari Qt di E6                        // 4:3: hindari konversi ulang oleh Qt
     c.setBoot16(m_noBlend);                         // khusus BIOS: 16-bit walau tampilan 32-bit
     c.setRaw(m_filter != FLT_NONE);                 // filter butuh frame asli (resolusi PSX, RGB32)
@@ -468,9 +468,25 @@ void EmuWidget::drawDpadBase(QPainter& p, const QRect& r) {   // r: kotak 3s x 3
     p.drawPolygon(u, 3); p.drawPolygon(d, 3); p.drawPolygon(l, 3); p.drawPolygon(rr, 3);
 }
 
+// Transparansi tombol dihitung SEKALI di sini (bukan setiap frame di paintEvent).
+// Seluruh gambar tombol dikalikan 'op' sebagai satu kelompok, jadi tampilannya sama
+// persis dengan setOpacity(op) + drawPixmap, hanya saja tanpa biaya blending tambahan per frame.
+static QPixmap bakeOpacity(const QPixmap& src, qreal op) {
+    if (op >= 0.999) return src;
+    QPixmap out(src.size());
+    out.fill(Qt::transparent);
+    QPainter p(&out);
+    p.setCompositionMode(QPainter::CompositionMode_Source);
+    p.setOpacity(op);
+    p.drawPixmap(0, 0, src);
+    return out;
+}
+
 void EmuWidget::buildPadPixmaps() {
     m_pmIdle.clear(); m_pmDown.clear();
     if (width() <= 0 || height() <= 0) return;
+    const qreal op   = m_editing ? 0.9 : PADOP[m_padOpIdx];   // sama seperti sebelumnya
+    const qreal opDn = qMin((qreal)1.0, (qreal)(op + 0.3));   // tombol ditekan sedikit lebih pekat
     for (int i = 0; i < m_btns.size(); ++i) {
         const Btn& b = m_btns[i];
         QRect r0(0, 0, b.r.width(), b.r.height());
@@ -489,7 +505,7 @@ void EmuWidget::buildPadPixmaps() {
                 pd.drawRoundedRect(QRectF(r0.adjusted(3, 3, -3, -3)), 9, 9);
             }
         }
-        m_pmIdle << a; m_pmDown << d;
+        m_pmIdle << bakeOpacity(a, op); m_pmDown << bakeOpacity(d, opDn);
     }
     QPixmap base(m_dpadRect.size());
     base.fill(Qt::transparent);
@@ -498,7 +514,7 @@ void EmuWidget::buildPadPixmaps() {
         pb.setRenderHint(QPainter::Antialiasing, true);
         drawDpadBase(pb, QRect(QPoint(0, 0), m_dpadRect.size()));
     }
-    m_dpadBase = base;
+    m_dpadBase = bakeOpacity(base, op);
     QRect pr = padBtnRect(), mr = menuBtnRect();
     m_pmPad = QPixmap(pr.size());  m_pmPad.fill(Qt::transparent);
     m_pmMenu = QPixmap(mr.size()); m_pmMenu.fill(Qt::transparent);
@@ -508,6 +524,8 @@ void EmuWidget::buildPadPixmaps() {
         QPainter pm(&m_pmMenu); pm.setRenderHint(QPainter::Antialiasing, true);
         drawPill(pm, QRect(QPoint(0, 0), mr.size()), "MENU", 15);
     }
+    m_pmPad  = bakeOpacity(m_pmPad,  op);
+    m_pmMenu = bakeOpacity(m_pmMenu, op);
 }
 
 // ---------- menu ----------
@@ -579,7 +597,7 @@ QString EmuWidget::itemText(int id) const {
     case MI_CONTROLS: return "Atur tombol  >";
     case MI_EXIT:     return "Keluar ke daftar game";
     case MI_VIEW: {
-        const char* v[5] = { "4:3 (32-bit)", "4:3 (16-bit) Upscale", "4:3 (32-bit) + Bilinear", "1:1 (16-bit)", "1:1 (32-bit)" };
+        const char* v[5] = { "4:3 (32-bit)", "4:3 (16-bit) Native", "4:3 (32-bit) + Bilinear", "1:1 (16-bit)", "1:1 (32-bit)" };
         return QString("Tampilan: ") + v[m_view]; }
     case MI_FILTER:   return QString("Filter: ") + fltName(m_filter);
     case MI_DRC:      return QString("Dynarec CPU: ") + (!Core::get().dynarecSupported() ? "tidak tersedia" : (Core::get().dynarec() ? "ON" : (Core::get().dynarecCrashed() ? "OFF (crash terdeteksi)" : "OFF")));
@@ -693,7 +711,7 @@ void EmuWidget::activate(int id) {
         update(); return;
     case MI_PADON:    m_showPad = !m_showPad; if (!m_showPad) releaseAll(); break;
     case MI_PADSIZE:  m_padSize = (m_padSize + 1) % 3; layoutButtons(); buildPadPixmaps(); break;
-    case MI_PADOP:    m_padOpIdx = (m_padOpIdx + 1) % 4; break;
+    case MI_PADOP:    m_padOpIdx = (m_padOpIdx + 1) % 4; buildPadPixmaps(); break;
     case MI_STRETCH:  m_stretch = !m_stretch; break;
     case MI_VOL:      m_vol = m_vol >= 400 ? 0 : stepVol(m_vol, 1); break;
     case MI_VOLP:     m_vol = m_vol < 10 ? 10 : m_vol < 25 ? 25 : m_vol < 50 ? 50 : 10; break;
@@ -751,11 +769,13 @@ void EmuWidget::beginEdit() {
     m_menuOpen = false; m_editing = true; m_dragGrp = -1;
     releaseAll();
     layoutButtons();
+    buildPadPixmaps();            // mode edit memakai opasitas 90%
     update();
 }
 
 void EmuWidget::endEdit() {
     m_editing = false; m_dragGrp = -1;
+    buildPadPixmaps();            // kembali ke opasitas dari pengaturan
     saveSettings();
     m_menuOpen = true;
     goPage(5, 3);
@@ -854,7 +874,6 @@ void EmuWidget::paintEvent(QPaintEvent*) {
         }
         bool smooth = false;
         const QImage* img = filtered(f, r.size(), smooth);
-        if (m_view == 2 && m_filter == FLT_NONE && img->size() != r.size()) smooth = true;   // 4:3 (32-bit) + Bilinear
         if (img->format() == QImage::Format_RGB16) {
             if (m_noBlend) p.setCompositionMode(QPainter::CompositionMode_Source);   // salin langsung
             p.drawImage(r, *img);
@@ -869,26 +888,17 @@ void EmuWidget::paintEvent(QPaintEvent*) {
     }
     if (m_editing) p.fillRect(rect(), QColor(0, 0, 0, 110));
 
-    // Batching setOpacity agar tidak mengganti state QPainter 16x per frame
-    const qreal op = m_editing ? 0.9 : PADOP[m_padOpIdx];
-    p.setOpacity(op);
+    // Opasitas sudah dihitung di buildPadPixmaps(): di sini cukup drawPixmap biasa.
     if (m_showPad || m_editing) {
         if (!m_dpadBase.isNull()) p.drawPixmap(m_dpadRect.topLeft(), m_dpadBase);
         for (int i = 0; i < m_btns.size() && i < m_pmIdle.size(); ++i) {
             bool down = Core::get().pressed(m_btns[i].id);
-            if (down) {
-                p.setOpacity(qMin((qreal)1.0, (qreal)(op + 0.3)));
-                p.drawPixmap(m_btns[i].r.topLeft(), m_pmDown[i]);
-                p.setOpacity(op);
-            } else {
-                p.drawPixmap(m_btns[i].r.topLeft(), m_pmIdle[i]);
-            }
+            p.drawPixmap(m_btns[i].r.topLeft(), down ? m_pmDown[i] : m_pmIdle[i]);
         }
     }
 
     if (!m_pmPad.isNull())  p.drawPixmap(padBtnRect().topLeft(),  m_pmPad);
     if (!m_pmMenu.isNull()) p.drawPixmap(menuBtnRect().topLeft(), m_pmMenu);
-    p.setOpacity(1.0);
 
     if (m_showFps && !m_fpsText.isEmpty()) {
         if (m_pmFps.isNull()) {
