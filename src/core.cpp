@@ -85,6 +85,11 @@ bool Core::envCb(unsigned cmd, void* data) {
     }
 }
 
+static inline quint32 rgb565to32(quint32 a) {
+    quint32 x = ((a & 0xF800u) << 8) | ((a & 0x07E0u) << 5) | ((a & 0x001Fu) << 3);
+    return 0xFF000000u | x | ((x >> 5) & 0x070007u) | ((x >> 6) & 0x000300u);
+}
+
 void Core::videoCb(const void* d, unsigned w, unsigned h, size_t pitch) {
     if (!d) return;                                   // frame di-skip oleh core
     Core& c = get();
@@ -95,6 +100,31 @@ void Core::videoCb(const void* d, unsigned w, unsigned h, size_t pitch) {
         if (c.m_bootCount > 1800) c.m_inBoot = false;   // pengaman (game yang tetap hi-res)
     }
     const bool use16 = c.m_rgb16 || (c.m_boot16 && c.m_inBoot);
+    if (c.m_fmt != RETRO_PIXEL_FORMAT_XRGB8888 && use16 && !c.m_raw && c.m_full32 && w && h && w <= 640 && h <= 480) {
+        // Satu kali proses: konversi + perbesar ke 640x480, sehingga Qt tinggal menyalin 1:1
+        if (c.m_frame.width() != 640 || c.m_frame.height() != 480 || c.m_frame.format() != QImage::Format_RGB32)
+            c.m_frame = QImage(640, 480, QImage::Format_RGB32);
+        const unsigned stepX = (w << 16) / 640, stepY = (h << 16) / 480;
+        unsigned lastY = ~0u;
+        const uchar* prev = 0;
+        for (unsigned y = 0; y < 480; y++) {
+            uchar* line = c.m_frame.scanLine(y);
+            const unsigned sy = (y * stepY) >> 16;
+            if (sy == lastY) { memcpy(line, prev, 640 * 4); continue; }   // baris kembar: salin saja
+            const quint16* src = (const quint16*)((const char*)d + sy * pitch);
+            quint32* dst = (quint32*)line;
+            if (w == 320) {
+                for (unsigned x = 0; x < 320; x++, dst += 2) { const quint32 p = rgb565to32(src[x]); dst[0] = p; dst[1] = p; }
+            } else if (w == 640) {
+                for (unsigned x = 0; x < 640; x++) dst[x] = rgb565to32(src[x]);
+            } else {
+                for (unsigned x = 0, fx = 0; x < 640; x++, fx += stepX) dst[x] = rgb565to32(src[fx >> 16]);
+            }
+            lastY = sy; prev = line;
+        }
+        c.m_frames++;
+        return;
+    }
     if (c.m_fmt != RETRO_PIXEL_FORMAT_XRGB8888 && use16 && !c.m_raw) {
         // Fast 2x integer scaling (320x240 -> 640x480) agar Qt menggambar 1:1 tanpa stretch-blitter
         const unsigned scale2x = (!c.m_native && w <= 320 && h <= 240) ? 2 : 1;

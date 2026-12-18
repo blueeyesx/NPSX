@@ -142,8 +142,9 @@ void EmuWidget::loadSettings() {
     m_skip     = s.value("skip2", oldSkip > 0 ? oldSkip - 1 : 0).toInt();   // 0=Mati, 1..3
     m_showPad  = s.value("pad", true).toBool();
     m_slot     = s.value("slot", 1).toInt();
-    const int oldView = s.value("view", 0).toInt();        // lama: 2 = 1:1 (32-bit)
-    m_view     = s.value("view2", oldView == 2 ? 3 : oldView).toInt();
+    const int oldView = s.value("view", 0).toInt();        // format lama: 2 = 1:1 (32-bit)
+    const int v2 = s.value("view2", oldView == 2 ? 3 : oldView).toInt();   // 0,1,2,3 tanpa Native
+    m_view     = s.value("view3", v2 == 0 ? 0 : v2 + 1).toInt();           // 0,1(Native),2,3,4
     m_vol      = s.value("vol2", 50).toInt();
     if (s.contains("filter2")) {
         m_filter = s.value("filter2", 0).toInt();
@@ -165,7 +166,7 @@ void EmuWidget::loadSettings() {
     if (m_skip < 0 || m_skip > 3) m_skip = 0;
     if (m_autoSkip && m_skip == 0) m_skip = 1;
     if (m_slot < 1 || m_slot > 5) m_slot = 1;
-    if (m_view < 0 || m_view > 3) m_view = 0;
+    if (m_view < 0 || m_view > 4) m_view = 0;
     if (m_filter < 0 || m_filter >= FLT_COUNT) m_filter = 0;
     if (m_vol < 0) m_vol = 0;
     if (m_vol > 400) m_vol = 400;
@@ -180,7 +181,7 @@ void EmuWidget::saveSettings() {
     QSettings s("NRetro", "NPSX");
     s.setValue("light", m_light); s.setValue("blend", m_blend); s.setValue("fastgpu", m_fastGpu); s.setValue("showfps", m_showFps);
     s.setValue("bootlogo", m_bootlogo); s.setValue("tstretch", m_stretch); s.setValue("askip", m_autoSkip); s.setValue("skip2", m_skip); s.setValue("noblend3", m_noBlend); s.setValue("ssimple", m_simpleSnd); s.setValue("cpuclk", Core::get().cpuClock()); s.setValue("drc2", Core::get().dynarec());
-    s.setValue("pad", m_showPad); s.setValue("slot", m_slot); s.setValue("view2", m_view);
+    s.setValue("pad", m_showPad); s.setValue("slot", m_slot); s.setValue("view3", m_view);
     s.setValue("vol2", m_vol); s.setValue("filter2", m_filter); s.setValue("psz", m_padSize); s.setValue("pop", m_padOpIdx);
     for (int g = 0; g < G_COUNT; ++g) {
         s.setValue("off/" + QString::number(g) + "x", m_off[g].x());
@@ -194,8 +195,9 @@ void EmuWidget::applySettings() {
     c.setVolume(m_vol);
     npsx_audio_set_stretch(m_stretch ? 1 : 0);
     c.setCpuClock(c.cpuClock());
-    c.setRgb16(m_view == 0 || m_view == 2);
-    c.setNative(m_view >= 2);
+    c.setRgb16(m_view <= 1 || m_view == 3);
+    c.setNative(m_view >= 3);
+    c.setFull32(m_view == 0 || m_view == 2);                        // 4:3: hindari konversi ulang oleh Qt
     c.setBoot16(m_noBlend);                         // khusus BIOS: 16-bit walau tampilan 32-bit
     c.setRaw(m_filter != FLT_NONE);                 // filter butuh frame asli (resolusi PSX, RGB32)
     c.setVar("pcsx_rearmed_gpu_unai_lighting", m_light ? "enabled" : "disabled");
@@ -576,7 +578,7 @@ QString EmuWidget::itemText(int id) const {
     case MI_CONTROLS: return "Atur tombol  >";
     case MI_EXIT:     return "Keluar ke daftar game";
     case MI_VIEW: {
-        const char* v[4] = { "4:3 (16-bit)", "4:3 (32-bit)", "1:1 (16-bit)", "1:1 (32-bit)" };
+        const char* v[5] = { "4:3 (16-bit)", "4:3 (16-bit) Native", "4:3 (32-bit)", "1:1 (16-bit)", "1:1 (32-bit)" };
         return QString("Tampilan: ") + v[m_view]; }
     case MI_FILTER:   return QString("Filter: ") + fltName(m_filter);
     case MI_DRC:      return QString("Dynarec CPU: ") + (!Core::get().dynarecSupported() ? "tidak tersedia" : (Core::get().dynarec() ? "ON" : (Core::get().dynarecCrashed() ? "OFF (crash terdeteksi)" : "OFF")));
@@ -694,7 +696,7 @@ void EmuWidget::activate(int id) {
     case MI_STRETCH:  m_stretch = !m_stretch; break;
     case MI_VOL:      m_vol = m_vol >= 400 ? 0 : stepVol(m_vol, 1); break;
     case MI_VOLP:     m_vol = m_vol < 10 ? 10 : m_vol < 25 ? 25 : m_vol < 50 ? 50 : 10; break;
-    case MI_VIEW:     m_view = (m_view + 1) % 4; break;
+    case MI_VIEW:     m_view = (m_view + 1) % 5; break;
     case MI_FILTER:   stepFilter(1); break;
     case MI_LIGHT:    m_light = !m_light; break;
     case MI_BLEND:    m_blend = !m_blend; break;
@@ -829,7 +831,7 @@ const QImage* EmuWidget::filtered(const QImage& f, const QSize& tsz, bool& smoot
 
 QRect EmuWidget::targetRect(const QImage& f) const {
     QSize sz = f.size();
-    if (m_view < 2 || sz.width() > width() || sz.height() > height())
+    if (m_view < 3 || sz.width() > width() || sz.height() > height())
         sz.scale(size(), Qt::KeepAspectRatio);              // penuh 4:3
     return QRect(QPoint((width() - sz.width()) / 2, (height() - sz.height()) / 2), sz);
 }
