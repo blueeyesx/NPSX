@@ -97,7 +97,7 @@ void Core::videoCb(const void* d, unsigned w, unsigned h, size_t pitch) {
     const bool use16 = c.m_rgb16 || (c.m_boot16 && c.m_inBoot);
     if (c.m_fmt != RETRO_PIXEL_FORMAT_XRGB8888 && use16 && !c.m_raw) {
         // Fast 2x integer scaling (320x240 -> 640x480) agar Qt menggambar 1:1 tanpa stretch-blitter
-        const unsigned scale2x = (w <= 320 && h <= 240) ? 2 : 1;
+        const unsigned scale2x = (!c.m_native && w <= 320 && h <= 240) ? 2 : 1;
         const unsigned dw = w * scale2x, dh = h * scale2x;
         if (c.m_frame.width() != (int)dw || c.m_frame.height() != (int)dh || c.m_frame.format() != QImage::Format_RGB16)
             c.m_frame = QImage(dw, dh, QImage::Format_RGB16);
