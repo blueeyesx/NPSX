@@ -198,7 +198,7 @@ void EmuWidget::applySettings() {
     c.setRgb16(m_view <= 1 || m_view == 3);
     c.setNative(m_view >= 3);
     c.setBilinear(m_view == 2);
-    c.setFull32(m_view == 0 || m_view == 2);                        // 4:3: hindari konversi ulang oleh Qt
+    c.setFull32(false);   // jalur 640x480 32-bit buatan sendiri terbukti lebih lambat dari Qt di E6                        // 4:3: hindari konversi ulang oleh Qt
     c.setBoot16(m_noBlend);                         // khusus BIOS: 16-bit walau tampilan 32-bit
     c.setRaw(m_filter != FLT_NONE);                 // filter butuh frame asli (resolusi PSX, RGB32)
     c.setVar("pcsx_rearmed_gpu_unai_lighting", m_light ? "enabled" : "disabled");
