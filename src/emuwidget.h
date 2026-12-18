@@ -19,6 +19,9 @@ class EmuWidget : public QWidget {
     Q_OBJECT
 public:
     EmuWidget(QWidget* p = 0);
+    // Multitouch asli Symbian: dipanggil dari QApplication::symbianEventFilter (main.cpp).
+    // kind: 0 = jari turun, 1 = geser, 2 = angkat; num = nomor jari; x,y = koordinat jendela.
+    static void nativePointer(int num, int kind, int x, int y);
     bool start(const QString& path);
     void stop();
 signals: void exited();      // kembali ke daftar game
@@ -60,6 +63,9 @@ private:
     void releaseAll();
     quint32 m_keyMask, m_touchMask;   // tombol fisik & layar sentuh dipisah, lalu di-OR
     void pushButtons();
+    static EmuWidget* s_inst;
+    bool m_nativeSeen; int m_nativeLog; QMap<int, QPoint> m_nat;   // jari dari event native Symbian
+    void onNativePointer(int num, int kind, const QPoint& winPos);
     QMap<int, QPoint> m_tpts;         // jari yang sedang menyentuh (per id), diakumulasi sendiri
     int m_dbgPts, m_dbgMaxPts; quint32 m_dbgTouchEv, m_dbgMouseEv;   // diagnostik multitouch (tampil bersama FPS)
     void loadSettings(); void saveSettings(); void applySettings();

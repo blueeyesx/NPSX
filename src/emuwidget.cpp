@@ -9,6 +9,10 @@
 #include <QSettings>
 #include <QFile>
 #include <QKeySequence>
+#ifdef SYMBIAN_BUILD
+#include <coecntrl.h>
+#include <w32std.h>
+#endif
 #include <QStringList>
 
 extern "C" void npsx_audio_set_stretch(int on);   // symbian_audio.cpp
@@ -100,6 +104,7 @@ static QString keyName(int k) {
 }
 
 void npsx_log(const char* fmt, ...);   // core.cpp
+EmuWidget* EmuWidget::s_inst = 0;
 
 // Catat kejadian sentuh ke npsx.log hanya bila "bentuknya" berubah (jumlah jari/status), maks 400 baris.
 static void logTouch(QEvent::Type t, const QTouchEvent* te) {
@@ -137,6 +142,7 @@ EmuWidget::EmuWidget(QWidget* p) : QWidget(p), m_next(0), m_showPad(true), m_men
     m_editing(false), m_dragGrp(-1), m_lastFc(0), m_navKey(0) {
     m_fpsRun = m_fpsDraw = 0; m_fpsT = 0;
     m_keyMask = 0; m_touchMask = 0;
+    m_nativeSeen = false; m_nativeLog = 0; s_inst = this;
     m_dbgPts = 0; m_dbgMaxPts = 0; m_dbgTouchEv = 0; m_dbgMouseEv = 0;
     setAttribute(Qt::WA_AcceptTouchEvents);
     setAttribute(Qt::WA_OpaquePaintEvent);
@@ -305,6 +311,16 @@ bool EmuWidget::start(const QString& path) {
     m_lastFc = Core::get().frameCount();
     m_t.start(1);
     setFocus();
+#ifdef SYMBIAN_BUILD
+    // Minta window server mengirim semua jari (advanced pointer). Tanpa ini hanya 1 jari yang sampai.
+    {
+        CCoeControl* ctl = reinterpret_cast<CCoeControl*>(window()->winId());
+        if (ctl && ctl->DrawableWindow()) {
+            static_cast<RWindowBase*>(ctl->DrawableWindow())->EnableAdvancedPointers();
+            npsx_log("advanced pointers: diaktifkan");
+        } else npsx_log("advanced pointers: window tidak ditemukan");
+    }
+#endif
     layoutButtons(); buildPadPixmaps(); layoutMenu();
     return true;
 }
@@ -324,7 +340,7 @@ void EmuWidget::pushButtons() {
 }
 
 void EmuWidget::releaseAll() {
-    m_keyMask = 0; m_touchMask = 0; m_tpts.clear();
+    m_keyMask = 0; m_touchMask = 0; m_tpts.clear(); m_nat.clear();
     pushButtons();
 }
 
@@ -1040,6 +1056,20 @@ void EmuWidget::paintEvent(QPaintEvent*) {
     }
 }
 
+void EmuWidget::nativePointer(int num, int kind, int x, int y) {
+    if (s_inst) s_inst->onNativePointer(num, kind, QPoint(x, y));
+}
+
+void EmuWidget::onNativePointer(int num, int kind, const QPoint& winPos) {
+    if (!isVisible()) { m_nat.clear(); return; }
+    if (m_nativeLog < 80) { ++m_nativeLog; npsx_log("NATIVE num=%d kind=%d x=%d y=%d", num, kind, winPos.x(), winPos.y()); }
+    m_nativeSeen = true;
+    if (m_menuOpen || m_editing) { m_nat.clear(); return; }   // menu & editor tetap lewat event mouse
+    QPoint pos = mapFrom(window(), winPos);
+    if (kind == 2) m_nat.remove(num); else m_nat[num] = pos;
+    applyTouch(m_nat.values());
+}
+
 void EmuWidget::applyTouch(const QList<QPoint>& pts) {
     if (!m_showPad) return;
 
@@ -1103,7 +1133,7 @@ bool EmuWidget::event(QEvent* e) {
             return true;
         }
         if (t == QEvent::MouseButtonPress && hitUtility(me->pos())) return true;
-        if (!m_touchSeen) {
+        if (!m_touchSeen && !m_nativeSeen) {
             QList<QPoint> pts;
             if (t != QEvent::MouseButtonRelease) pts << me->pos();
             applyTouch(pts);
@@ -1116,6 +1146,7 @@ bool EmuWidget::event(QEvent* e) {
         QTouchEvent* te = static_cast<QTouchEvent*>(e);
         ++m_dbgTouchEv;
         logTouch(t, te);
+        if (m_nativeSeen && !m_menuOpen) return true;   // jari sudah dikelola jalur native
         m_dbgPts = te->touchPoints().size();
         if (m_dbgPts > m_dbgMaxPts) m_dbgMaxPts = m_dbgPts;
         if (m_menuOpen) {
