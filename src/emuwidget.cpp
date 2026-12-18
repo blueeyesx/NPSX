@@ -119,6 +119,7 @@ EmuWidget::EmuWidget(QWidget* p) : QWidget(p), m_next(0), m_showPad(true), m_men
     m_editing(false), m_dragGrp(-1), m_lastFc(0), m_navKey(0) {
     m_fpsRun = m_fpsDraw = 0; m_fpsT = 0;
     m_keyMask = 0; m_touchMask = 0;
+    m_dbgPts = 0; m_dbgMaxPts = 0; m_dbgTouchEv = 0; m_dbgMouseEv = 0;
     setAttribute(Qt::WA_AcceptTouchEvents);
     setAttribute(Qt::WA_OpaquePaintEvent);
     setFocusPolicy(Qt::StrongFocus);
@@ -282,6 +283,7 @@ bool EmuWidget::start(const QString& path) {
     m_clock.start();
     m_next = 0;                                   // dalam mikrodetik
     m_fpsT = 0; m_fpsText.clear(); m_pmFps = QPixmap();
+    m_dbgPts = 0; m_dbgMaxPts = 0; m_dbgTouchEv = 0; m_dbgMouseEv = 0;
     m_lastFc = Core::get().frameCount();
     m_t.start(1);
     setFocus();
@@ -923,6 +925,13 @@ void EmuWidget::paintEvent(QPaintEvent*) {
             pf.drawText(QRect(QPoint(0, 0), sz), Qt::AlignCenter, m_fpsText);
         }
         p.drawPixmap(6, 6, m_pmFps);
+        // Diagnostik multitouch: max = jumlah jari terbanyak yang pernah dilaporkan sistem
+        QString dbg = QString("jari:%1 max:%2 tch:%3 mouse:%4 btn:%5")
+            .arg(m_dbgPts).arg(m_dbgMaxPts).arg(m_dbgTouchEv).arg(m_dbgMouseEv)
+            .arg(QString::number(m_keyMask | m_touchMask, 16));
+        p.setFont(pxFont(12, false));
+        p.setPen(Qt::black); p.drawText(7, 7 + m_pmFps.height() + 14, dbg);
+        p.setPen(QColor(255, 255, 120)); p.drawText(6, 6 + m_pmFps.height() + 13, dbg);
     }
 
     if (m_editing) {
@@ -1069,6 +1078,7 @@ bool EmuWidget::event(QEvent* e) {
 
     if (t == QEvent::MouseButtonPress || t == QEvent::MouseMove || t == QEvent::MouseButtonRelease) {
         QMouseEvent* me = static_cast<QMouseEvent*>(e);
+        ++m_dbgMouseEv;
         if (m_menuOpen) {
             if (t == QEvent::MouseButtonPress) menuTap(me->pos());
             return true;
@@ -1085,6 +1095,9 @@ bool EmuWidget::event(QEvent* e) {
     if (t == QEvent::TouchBegin || t == QEvent::TouchUpdate || t == QEvent::TouchEnd) {
         m_touchSeen = true;
         QTouchEvent* te = static_cast<QTouchEvent*>(e);
+        ++m_dbgTouchEv;
+        m_dbgPts = te->touchPoints().size();
+        if (m_dbgPts > m_dbgMaxPts) m_dbgMaxPts = m_dbgPts;
         if (m_menuOpen) {
             if (t == QEvent::TouchBegin && !te->touchPoints().isEmpty())
                 menuTap(te->touchPoints().first().pos().toPoint());
