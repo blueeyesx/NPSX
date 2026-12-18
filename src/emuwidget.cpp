@@ -24,17 +24,29 @@ enum {
     MI_VOL, MI_VOLP, MI_STRETCH,                                                                        // halaman 2: Audio
     MI_KEYS, MI_PADMENU,                                                                  // halaman 3: Atur tombol
     MI_KEYRESET,                                                                          // halaman 4: Atur tombol fisik
-    MI_PADON, MI_PADSIZE, MI_PADOP, MI_PADEDIT, MI_PADRESET,                              // halaman 5: Atur tombol layar
-    MI_CPU = 90, MI_NOBLEND, MI_SINTERP,                                                  // menu & halaman 6: CPU
+    MI_PADON, MI_PADSIZE, MI_PADOP, MI_MACRO1, MI_MACRO2, MI_PADEDIT, MI_PADRESET,                              // halaman 5: Atur tombol layar
+    MI_CPU = 90, MI_NOBLEND, MI_SINTERP, MI_LOG,                                                  // menu & halaman 6: CPU
     MI_KEY0 = 100                                                                         // 100..113 = aksi tombol
 };
 
 // jenis & simbol tombol layar
-enum { K_DPAD = 0, K_FACE, K_SHOULDER, K_SYS };
+enum { K_DPAD = 0, K_FACE, K_SHOULDER, K_SYS, K_MACRO };
 enum { SYM_TRI = 0, SYM_CIRCLE, SYM_CROSS, SYM_SQUARE };
 
 static const qreal PADOP[4] = { 0.25, 0.40, 0.55, 0.75 };
-static const char* GROUPNAME[G_COUNT] = { "D-Pad", "Aksi", "L1", "R1", "Select", "MENU", "PAD", "L2", "Start", "R2" };
+static const char* GROUPNAME[G_COUNT] = { "D-Pad", "Aksi", "L1", "R1", "Select", "MENU", "PAD", "L2", "Start", "R2", "M1", "M2" };
+// Pilihan fungsi tombol makro (urutan = urutan siklus di menu)
+static const int NMACRO = 15;
+static const int MACRO_FN[NMACRO] = { -1,
+    RETRO_DEVICE_ID_JOYPAD_A, RETRO_DEVICE_ID_JOYPAD_X, RETRO_DEVICE_ID_JOYPAD_B, RETRO_DEVICE_ID_JOYPAD_Y,
+    RETRO_DEVICE_ID_JOYPAD_L, RETRO_DEVICE_ID_JOYPAD_L2, RETRO_DEVICE_ID_JOYPAD_R, RETRO_DEVICE_ID_JOYPAD_R2,
+    RETRO_DEVICE_ID_JOYPAD_START, RETRO_DEVICE_ID_JOYPAD_SELECT,
+    RETRO_DEVICE_ID_JOYPAD_UP, RETRO_DEVICE_ID_JOYPAD_DOWN, RETRO_DEVICE_ID_JOYPAD_LEFT, RETRO_DEVICE_ID_JOYPAD_RIGHT };
+static const char* MACRO_NAME[NMACRO] = { "Mati", "Bulat", "Segitiga", "X", "Kotak", "L1", "L2", "R1", "R2",
+    "Start", "Select", "Atas", "Bawah", "Kiri", "Kanan" };
+static const char* MACRO_SHORT[NMACRO] = { "", "", "", "", "", "L1", "L2", "R1", "R2", "STA", "SEL", "UP", "DN", "LF", "RT" };
+static int macroIndex(int fn) { for (int i = 0; i < NMACRO; ++i) if (MACRO_FN[i] == fn) return i; return -1; }
+
 static const int NCPUCLK = 21;
 static const int CPUCLKS[NCPUCLK] = { 1, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 57, 58, 64, 70, 78, 88, 100, 117, 140, 175 };
 
@@ -141,7 +153,9 @@ EmuWidget::EmuWidget(QWidget* p) : QWidget(p), m_next(0), m_showPad(true), m_men
     m_bootlogo(true), m_stretch(true), m_skip(0), m_autoSkip(true), m_noBlend(true), m_simpleSnd(false), m_slot(1), m_view(0), m_vol(50), m_filter(0), m_fimgFc(0), m_fimgEff(-1), m_padSize(1), m_padOpIdx(1),
     m_editing(false), m_dragGrp(-1), m_lastFc(0), m_navKey(0) {
     m_fpsRun = m_fpsDraw = 0; m_fpsT = 0;
-    m_keyMask = 0; m_touchMask = 0;
+    m_keyMask = 0; m_touchMask = 0; m_showLog = false;
+    m_macroFn[0] = RETRO_DEVICE_ID_JOYPAD_A; m_macroFn[1] = -1;
+    m_macroOn[0] = m_macroOn[1] = m_macroHeld[0] = m_macroHeld[1] = false;
     m_nativeSeen = false; m_nativeLog = 0; s_inst = this;
     m_dbgPts = 0; m_dbgMaxPts = 0; m_dbgTouchEv = 0; m_dbgMouseEv = 0;
     setAttribute(Qt::WA_AcceptTouchEvents);
@@ -158,6 +172,7 @@ void EmuWidget::loadSettings() {
     m_light    = s.value("light", true).toBool();      // pencahayaan: wajib ON agar warna rumput benar
     m_blend    = s.value("blend", false).toBool();
     m_showFps  = s.value("showfps", false).toBool();
+    m_showLog  = s.value("showlog", false).toBool();
     m_fastGpu  = s.value("fastgpu", true).toBool();      // renderer GPU Unai cepat aktif secara default
     m_bootlogo = s.value("bootlogo", true).toBool();
     m_stretch  = s.value("tstretch", true).toBool();     // Time-stretch audio (nada tetap saat emulasi melambat)
@@ -189,6 +204,9 @@ void EmuWidget::loadSettings() {
     if (!s.contains("off/" + QString::number(G_L2) + "x"))    m_off[G_L2]    = m_off[G_L1];
     if (!s.contains("off/" + QString::number(G_R2) + "x"))    m_off[G_R2]    = m_off[G_R1];
     if (!s.contains("off/" + QString::number(G_START) + "x")) m_off[G_START] = m_off[G_SELECT];
+    m_macroFn[0] = s.value("mfn0", (int)RETRO_DEVICE_ID_JOYPAD_A).toInt();
+    m_macroFn[1] = s.value("mfn1", -1).toInt();
+    for (int i = 0; i < 2; ++i) { if (macroIndex(m_macroFn[i]) < 0) m_macroFn[i] = (i == 0 ? (int)RETRO_DEVICE_ID_JOYPAD_A : -1); m_macroOn[i] = false; }
     if (m_skip < 0 || m_skip > 3) m_skip = 0;
     if (m_autoSkip && m_skip == 0) m_skip = 1;
     if (m_slot < 1 || m_slot > 5) m_slot = 1;
@@ -205,9 +223,10 @@ void EmuWidget::loadSettings() {
 
 void EmuWidget::saveSettings() {
     QSettings s("NRetro", "NPSX");
-    s.setValue("light", m_light); s.setValue("blend", m_blend); s.setValue("fastgpu", m_fastGpu); s.setValue("showfps", m_showFps);
+    s.setValue("light", m_light); s.setValue("blend", m_blend); s.setValue("fastgpu", m_fastGpu); s.setValue("showfps", m_showFps); s.setValue("showlog", m_showLog);
     s.setValue("bootlogo", m_bootlogo); s.setValue("tstretch", m_stretch); s.setValue("askip", m_autoSkip); s.setValue("skip2", m_skip); s.setValue("noblend3", m_noBlend); s.setValue("ssimple", m_simpleSnd); s.setValue("cpuclk", Core::get().cpuClock()); s.setValue("drc2", Core::get().dynarec());
     s.setValue("pad", m_showPad); s.setValue("slot", m_slot); s.setValue("view3", m_view);
+    s.setValue("mfn0", m_macroFn[0]); s.setValue("mfn1", m_macroFn[1]);
     s.setValue("vol2", m_vol); s.setValue("filter2", m_filter); s.setValue("psz", m_padSize); s.setValue("pop", m_padOpIdx);
     for (int g = 0; g < G_COUNT; ++g) {
         s.setValue("off/" + QString::number(g) + "x", m_off[g].x());
@@ -302,6 +321,7 @@ bool EmuWidget::start(const QString& path) {
     loadSettings();
     applySettings();
     m_menuOpen = false; m_editing = false; m_touchSeen = false; m_page = 0; m_waitAct = -1;
+    m_macroOn[0] = m_macroOn[1] = false;
     bool ok = Core::get().load(path, "E:/PS1/bios", "E:/PS1/saves");   // taruh scph*.bin di E:\PS1\bios
     if (!ok) return false;
     m_clock.start();
@@ -321,6 +341,7 @@ bool EmuWidget::start(const QString& path) {
 void EmuWidget::stop() {
     m_t.stop(); m_navT.stop(); m_navKey = 0;
     m_menuOpen = false; m_editing = false;
+    m_macroOn[0] = m_macroOn[1] = false;
     releaseAll();
     Core::get().unload();
 }
@@ -328,16 +349,43 @@ void EmuWidget::stop() {
 // Status tombol = tombol fisik ATAU sentuhan, sehingga keduanya bisa dipakai bersamaan
 // dan tidak saling menimpa (mis. D-pad fisik + tombol bulat layar).
 void EmuWidget::pushButtons() {
-    quint32 m = m_keyMask | m_touchMask;
+    quint32 m = m_keyMask | m_touchMask | macroMask();
     for (unsigned id = 0; id < 16; ++id) Core::get().setButton(id, (m >> id) & 1);
 }
 
-void EmuWidget::releaseAll() {
-    m_keyMask = 0; m_touchMask = 0; m_tpts.clear(); m_nat.clear();
+quint32 EmuWidget::macroMask() const {
+    quint32 m = 0;
+    for (int i = 0; i < 2; ++i) if (m_macroOn[i] && m_macroFn[i] >= 0) m |= 1u << m_macroFn[i];
+    return m;
+}
+
+void EmuWidget::stepMacro(int i, int dir) {
+    int idx = macroIndex(m_macroFn[i]);
+    if (idx < 0) idx = 0;
+    m_macroFn[i] = MACRO_FN[(idx + dir + NMACRO) % NMACRO];
+    m_macroOn[i] = false;
     pushButtons();
 }
 
+void EmuWidget::releaseAll() {
+    m_keyMask = 0; m_touchMask = 0; m_tpts.clear(); m_nat.clear(); m_relPts.clear();
+    m_macroHeld[0] = m_macroHeld[1] = false;
+    pushButtons();
+}
+
+// Gabungkan jari aktif + jari yang baru lepas (<= 60 ms). Layar mengirim jari kedua sebagai
+// pasangan tekan/lepas beruntun; tanpa penahan ini tombol berkedip on/off.
+void EmuWidget::refreshTouch() {
+    const qint64 nowMs = m_clock.elapsed();
+    for (int i = m_relPts.size() - 1; i >= 0; --i)
+        if (m_relPts[i].second <= nowMs) m_relPts.removeAt(i);
+    QList<QPoint> pts = m_tpts.values();
+    for (int i = 0; i < m_relPts.size(); ++i) pts << m_relPts[i].first;
+    applyTouch(pts);
+}
+
 void EmuWidget::frame() {              // pacing dengan catch-up agar kompensasi tick timer 15.6ms Symbian
+    if (!m_relPts.isEmpty()) refreshTouch();
     qint64 now = (qint64)m_clock.elapsed() * 1000;
     qint64 step = (qint64)(1000000.0 / Core::get().fps());
     int caught = 0;
@@ -422,6 +470,12 @@ void EmuWidget::layoutButtons() {
     int by = H - sh - pad;
     ADD(W / 2 - pw / 2 - gap - sw, by, sw, sh, RETRO_DEVICE_ID_JOYPAD_SELECT, "SELECT", G_SELECT, K_SYS, 0)
     ADD(W / 2 + pw / 2 + gap,      by, sw, sh, RETRO_DEVICE_ID_JOYPAD_START,  "START",  G_START, K_SYS, 0)
+
+    // Tombol makro (tap = tahan, tap lagi = lepas); id >= 100 supaya tidak ikut logika "tekan selama disentuh"
+    int ms = s * 9 / 10;
+    int selX = W / 2 - pw / 2 - gap - sw, staX = W / 2 + pw / 2 + gap, my = by - ms - 6;   // di atas SELECT & START (layar atas Nokia E6 rusak)
+    if (m_macroFn[0] >= 0) { ADD(selX + (sw - ms) / 2, my, ms, ms, 100, "", G_MACRO1, K_MACRO, m_macroFn[0]) }
+    if (m_macroFn[1] >= 0) { ADD(staX + (sw - ms) / 2, my, ms, ms, 101, "", G_MACRO2, K_MACRO, m_macroFn[1]) }
     #undef ADD
 }
 
@@ -474,6 +528,24 @@ void EmuWidget::drawSys(QPainter& p, const QRect& r, const char* label, bool dow
     p.setFont(pxFont(14, true));
     p.setPen(Qt::white);
     p.drawText(r, Qt::AlignCenter, label);
+}
+
+// Tombol makro: gambar sesuai fungsinya + lencana "M1/M2"; cincin kuning tebal = sedang ditahan.
+void EmuWidget::drawMacro(QPainter& p, const QRect& r, int fn, int idx, bool down) {
+    int k = macroIndex(fn);
+    if (fn == RETRO_DEVICE_ID_JOYPAD_A)      drawFace(p, r, SYM_CIRCLE, down);
+    else if (fn == RETRO_DEVICE_ID_JOYPAD_X) drawFace(p, r, SYM_TRI, down);
+    else if (fn == RETRO_DEVICE_ID_JOYPAD_B) drawFace(p, r, SYM_CROSS, down);
+    else if (fn == RETRO_DEVICE_ID_JOYPAD_Y) drawFace(p, r, SYM_SQUARE, down);
+    else drawShoulder(p, r, k >= 0 ? MACRO_SHORT[k] : "", down);
+    QRectF c(r.adjusted(1, 1, -1, -1));
+    p.setBrush(Qt::NoBrush);
+    if (down) p.setPen(QPen(QColor(255, 220, 60), 3.5));
+    else      p.setPen(QPen(QColor(255, 220, 60, 150), 1.5, Qt::DashLine));
+    p.drawEllipse(c);
+    p.setFont(pxFont(11, true));
+    p.setPen(QColor(255, 235, 140));
+    p.drawText(r.adjusted(3, 1, 0, 0), Qt::AlignLeft | Qt::AlignTop, idx == 0 ? "M1" : "M2");
 }
 
 void EmuWidget::drawPill(QPainter& p, const QRect& r, const QString& text, int px) {
@@ -537,6 +609,7 @@ void EmuWidget::buildPadPixmaps() {
             if (b.kind == K_FACE)          { drawFace(pa, r0, b.sym, false);  drawFace(pd, r0, b.sym, true); }
             else if (b.kind == K_SHOULDER) { drawShoulder(pa, r0, b.label, false); drawShoulder(pd, r0, b.label, true); }
             else if (b.kind == K_SYS)      { drawSys(pa, r0, b.label, false); drawSys(pd, r0, b.label, true); }
+            else if (b.kind == K_MACRO)    { drawMacro(pa, r0, b.sym, b.id - 100, false); drawMacro(pd, r0, b.sym, b.id - 100, true); }
             else {
                 pd.setPen(Qt::NoPen);
                 pd.setBrush(QColor(255, 255, 255, 130));
@@ -583,9 +656,9 @@ void EmuWidget::layoutMenu() {
     if (m_page == 0) {
         ids << MI_RESUME << MI_SAVE << MI_LOAD << MI_SLOT << MI_CPU << MI_VIDEO << MI_AUDIO << MI_CONTROLS << MI_EXIT;
     } else if (m_page == 6) {
-        ids << MI_NOBLEND << MI_SINTERP << MI_BACK;
+        ids << MI_DRC << MI_CLOCK << MI_NOBLEND << MI_SINTERP << MI_FASTGPU << MI_LOG << MI_BACK;
     } else if (m_page == 1) {
-        ids << MI_VIEW << MI_FILTER << MI_CLOCK << MI_DRC << MI_ASKIP << MI_SKIP << MI_FASTGPU << MI_FPS << MI_BOOT << MI_LIGHT << MI_BLEND << MI_BACK;
+        ids << MI_VIEW << MI_FILTER << MI_ASKIP << MI_SKIP << MI_FPS << MI_BOOT << MI_LIGHT << MI_BLEND << MI_BACK;
     } else if (m_page == 2) {
         ids << MI_VOLP << MI_VOL << MI_STRETCH << MI_BACK;
     } else if (m_page == 3) {
@@ -594,7 +667,7 @@ void EmuWidget::layoutMenu() {
         for (int i = 0; i < NACT; ++i) ids << (MI_KEY0 + i);
         ids << MI_KEYRESET << MI_BACK;
     } else {
-        ids << MI_PADON << MI_PADSIZE << MI_PADOP << MI_PADEDIT << MI_PADRESET << MI_BACK;
+        ids << MI_PADON << MI_PADSIZE << MI_PADOP << MI_MACRO1 << MI_MACRO2 << MI_PADEDIT << MI_PADRESET << MI_BACK;
     }
     int W = width(), H = height();
     int n = ids.size();
@@ -629,6 +702,7 @@ QString EmuWidget::itemText(int id) const {
     case MI_SLOT:     return QString("Slot state: ") + QString::number(m_slot);
     case MI_CPU:      return "CPU  >";
     case MI_NOBLEND:  return QString("Gambar 16-bit tanpa blending: ") + (m_noBlend ? "ON" : "OFF");
+    case MI_LOG:      return QString("Tampilkan log: ") + (m_showLog ? "ON" : "OFF");
     case MI_SINTERP:  return QString("Interpolasi suara simple: ") + (m_simpleSnd ? "ON" : "OFF");
     case MI_VIDEO:    return "Video  >";
     case MI_AUDIO:    return "Audio  >";
@@ -659,6 +733,10 @@ QString EmuWidget::itemText(int id) const {
         const char* n[3] = { "Kecil", "Sedang", "Besar" };
         return QString("Ukuran tombol: ") + n[m_padSize]; }
     case MI_PADOP:    return QString("Transparansi tombol: ") + QString::number((int)(PADOP[m_padOpIdx] * 100 + 0.5)) + "%";
+    case MI_MACRO1:
+    case MI_MACRO2: {
+        int i = (id == MI_MACRO1) ? 0 : 1, k = macroIndex(m_macroFn[i]);
+        return QString("Tombol makro ") + QString::number(i + 1) + ": " + (k >= 0 ? MACRO_NAME[k] : "Mati") + (m_macroFn[i] >= 0 ? " (tap=tahan)" : ""); }
     case MI_PADEDIT:  return "Atur posisi tombol  >";
     case MI_PADRESET: return "Reset posisi tombol";
     case MI_BACK:     return "<  Kembali";
@@ -732,6 +810,7 @@ void EmuWidget::activate(int id) {
     case MI_CPU:      goPage(6, 0); return;
     case MI_NOBLEND:  m_noBlend = !m_noBlend; break;
     case MI_SINTERP:  m_simpleSnd = !m_simpleSnd; break;
+    case MI_LOG:      m_showLog = !m_showLog; break;
     case MI_VIDEO:    goPage(1, 0); return;
     case MI_AUDIO:    goPage(2, 0); return;
     case MI_CONTROLS: goPage(3, 0); return;
@@ -747,7 +826,9 @@ void EmuWidget::activate(int id) {
         resetOffsets(); saveSettings();
         m_msg = "Posisi tombol layar direset";
         update(); return;
-    case MI_PADON:    m_showPad = !m_showPad; if (!m_showPad) releaseAll(); break;
+    case MI_PADON:    m_showPad = !m_showPad; if (!m_showPad) { m_macroOn[0] = m_macroOn[1] = false; releaseAll(); } break;
+    case MI_MACRO1:   stepMacro(0, 1); layoutButtons(); buildPadPixmaps(); break;
+    case MI_MACRO2:   stepMacro(1, 1); layoutButtons(); buildPadPixmaps(); break;
     case MI_PADSIZE:  m_padSize = (m_padSize + 1) % 3; layoutButtons(); buildPadPixmaps(); break;
     case MI_PADOP:    m_padOpIdx = (m_padOpIdx + 1) % 4; buildPadPixmaps(); break;
     case MI_STRETCH:  m_stretch = !m_stretch; break;
@@ -839,7 +920,7 @@ void EmuWidget::editPress(const QPoint& pos) {
     }
     m_dragGrp = -1;
     for (int g = G_COUNT - 1; g >= 0; --g) {
-        if (groupRect(g).adjusted(-8, -8, 8, 8).contains(pos)) {
+        if (!groupRect(g).isNull() && groupRect(g).adjusted(-8, -8, 8, 8).contains(pos)) {
             m_dragGrp = g; m_dragStart = pos; m_dragOff0 = m_off[g];
             break;
         }
@@ -930,7 +1011,7 @@ void EmuWidget::paintEvent(QPaintEvent*) {
     if (m_showPad || m_editing) {
         if (!m_dpadBase.isNull()) p.drawPixmap(m_dpadRect.topLeft(), m_dpadBase);
         for (int i = 0; i < m_btns.size() && i < m_pmIdle.size(); ++i) {
-            bool down = Core::get().pressed(m_btns[i].id);
+            bool down = (m_btns[i].kind == K_MACRO) ? m_macroOn[m_btns[i].id - 100] : Core::get().pressed(m_btns[i].id);
             p.drawPixmap(m_btns[i].r.topLeft(), down ? m_pmDown[i] : m_pmIdle[i]);
         }
     }
@@ -952,22 +1033,26 @@ void EmuWidget::paintEvent(QPaintEvent*) {
             pf.drawText(QRect(QPoint(0, 0), sz), Qt::AlignCenter, m_fpsText);
         }
         p.drawPixmap(6, 6, m_pmFps);
-        // Diagnostik multitouch: max = jumlah jari terbanyak yang pernah dilaporkan sistem
+    }
+
+    if (m_showLog) {   // Tampilkan log (diagnostik sentuhan), diatur di menu CPU
         QString dbg = QString("jari:%1 max:%2 tch:%3 mouse:%4 btn:%5 trk:%6")
             .arg(m_dbgPts).arg(m_dbgMaxPts).arg(m_dbgTouchEv).arg(m_dbgMouseEv)
             .arg(QString::number(m_keyMask | m_touchMask, 16)).arg(m_tpts.size());
+        int ly0 = 6 + (m_showFps && !m_pmFps.isNull() ? m_pmFps.height() : 0);
         p.setFont(pxFont(12, false));
-        p.setPen(Qt::black); p.drawText(7, 7 + m_pmFps.height() + 14, dbg);
-        p.setPen(QColor(255, 255, 120)); p.drawText(6, 6 + m_pmFps.height() + 13, dbg);
+        p.setPen(Qt::black); p.drawText(7, 7 + ly0 + 14, dbg);
+        p.setPen(QColor(255, 255, 120)); p.drawText(6, 6 + ly0 + 13, dbg);
     }
 
     if (m_editing) {
         for (int g = 0; g < G_COUNT; ++g) {
+            if (groupRect(g).isNull()) continue;
             QRect gr = groupRect(g).adjusted(-4, -4, 4, 4);
             p.setPen(QPen(g == m_dragGrp ? QColor(255, 220, 60) : QColor(255, 255, 255, 200), 1.5, Qt::DashLine));
             p.setBrush(g == m_dragGrp ? QBrush(QColor(255, 220, 60, 40)) : QBrush(Qt::NoBrush));
             p.drawRoundedRect(gr, 8, 8);
-            if (g == G_DPAD || g == G_ACTION) {
+            if (g == G_DPAD || g == G_ACTION || g == G_MACRO1 || g == G_MACRO2) {
                 p.setFont(pxFont(12, true));
                 p.setPen(QColor(255, 235, 140));
                 p.drawText(gr.adjusted(6, 4, 0, 0), Qt::AlignLeft | Qt::AlignTop, GROUPNAME[g]);
@@ -1064,6 +1149,7 @@ void EmuWidget::onNativePointer(int num, int kind, const QPoint& winPos) {
     if (!isVisible()) { m_nat.clear(); return; }
     if (m_nativeLog < 80) { ++m_nativeLog; npsx_log("NATIVE num=%d kind=%d x=%d y=%d", num, kind, winPos.x(), winPos.y()); }
     m_nativeSeen = true;
+    if (m_touchSeen) { m_nat.clear(); return; }   // jalur Qt (QTouchEvent) sudah jalan: itu satu-satunya sumber jari
     if (m_menuOpen || m_editing) { m_nat.clear(); return; }   // menu & editor tetap lewat event mouse
     QPoint pos = mapFrom(window(), winPos);
     if (kind == 2) m_nat.remove(num); else m_nat[num] = pos;
@@ -1095,6 +1181,17 @@ void EmuWidget::applyTouch(const QList<QPoint>& pts) {
         if (b.kind == K_DPAD || b.id >= 16) continue;
         foreach (const QPoint& pt, pts)
             if (b.r.adjusted(-6, -6, 6, 6).contains(pt)) { tm |= 1u << b.id; break; }
+    }
+    // Tombol makro: toggle sekali per sentuhan (saat jari baru menyentuh), bukan selama disentuh.
+    for (int i = 0; i < 2; ++i) {
+        bool now = false;
+        foreach (const Btn& b, m_btns) {
+            if (b.kind != K_MACRO || b.id != 100 + i) continue;
+            foreach (const QPoint& pt, pts)
+                if (b.r.adjusted(-6, -6, 6, 6).contains(pt)) { now = true; break; }
+        }
+        if (now && !m_macroHeld[i]) m_macroOn[i] = !m_macroOn[i];
+        m_macroHeld[i] = now;
     }
     m_touchMask = tm;
     pushButtons();
@@ -1146,7 +1243,6 @@ bool EmuWidget::event(QEvent* e) {
         QTouchEvent* te = static_cast<QTouchEvent*>(e);
         ++m_dbgTouchEv;
         logTouch(t, te);
-        if (m_nativeSeen && !m_menuOpen) return true;   // jari sudah dikelola jalur native
         m_dbgPts = te->touchPoints().size();
         if (m_dbgPts > m_dbgMaxPts) m_dbgMaxPts = m_dbgPts;
         if (m_menuOpen) {
@@ -1159,16 +1255,23 @@ bool EmuWidget::event(QEvent* e) {
         // Daftar jari dikelola sendiri per id: tidak bergantung pada apakah sistem melaporkan
         // semua jari atau hanya jari yang berubah. TouchBegin/TouchEnd selalu mereset daftar,
         // sehingga tombol tidak bisa "nyangkut" kalau satu kejadian lepas hilang.
-        if (t == QEvent::TouchBegin) m_tpts.clear();
+        // QTouchEvent memuat SEMUA jari yang aktif, jadi daftar dibangun ulang setiap event:
+        // tidak ada jari yang bisa "nyangkut" kalau satu kejadian lepas hilang.
+        const qint64 nowMs = m_clock.elapsed();
+        if (t == QEvent::TouchBegin || t == QEvent::TouchEnd) { m_tpts.clear(); m_relPts.clear(); }
         if (t == QEvent::TouchEnd) {
-            m_tpts.clear();
+            m_nat.clear();
+            applyTouch(QList<QPoint>());          // semua jari lepas: langsung bersih
         } else {
+            m_tpts.clear();
             foreach (const QTouchEvent::TouchPoint& tp, te->touchPoints()) {
-                if (tp.state() == Qt::TouchPointReleased) m_tpts.remove(tp.id());
-                else m_tpts[tp.id()] = tp.pos().toPoint();
+                if (tp.state() == Qt::TouchPointReleased) {
+                    if (te->touchPoints().size() > 1)
+                        m_relPts.append(qMakePair(tp.pos().toPoint(), nowMs + 60));
+                } else m_tpts[tp.id()] = tp.pos().toPoint();
             }
+            refreshTouch();
         }
-        applyTouch(m_tpts.values());
         return true;
     }
     if (t == QEvent::Show) { window()->activateWindow(); setFocus(Qt::ActiveWindowFocusReason); }
@@ -1200,6 +1303,9 @@ void EmuWidget::navStep(int k) {
         } else if (id == MI_CLOCK) {
             Core::get().setCpuClock(stepCpuClock(Core::get().cpuClock(), k == Qt::Key_Right ? 1 : -1));
             applySettings(); saveSettings();
+        } else if (id == MI_MACRO1 || id == MI_MACRO2) {
+            stepMacro(id == MI_MACRO1 ? 0 : 1, k == Qt::Key_Right ? 1 : -1);
+            layoutButtons(); buildPadPixmaps(); saveSettings();
         } else if (id == MI_FILTER) {
             stepFilter(k == Qt::Key_Right ? 1 : -1);
             applySettings(); saveSettings();

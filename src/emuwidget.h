@@ -4,6 +4,7 @@
 #include <QTime>
 #include <QMap>
 #include <QList>
+#include <QPair>
 #include <QString>
 #include <QImage>
 #include <QPixmap>
@@ -13,7 +14,7 @@
 
 // Kelompok tombol layar yang posisinya bisa digeser
 // Urutan angka dipertahankan agar posisi tersimpan lama tetap cocok (2=L1, 3=R1, 4=Select, 5=MENU, 6=PAD)
-enum { G_DPAD = 0, G_ACTION, G_L1, G_R1, G_SELECT, G_MENU, G_PAD, G_L2, G_START, G_R2, G_COUNT };
+enum { G_DPAD = 0, G_ACTION, G_L1, G_R1, G_SELECT, G_MENU, G_PAD, G_L2, G_START, G_R2, G_MACRO1, G_MACRO2, G_COUNT };
 
 class EmuWidget : public QWidget {
     Q_OBJECT
@@ -46,10 +47,16 @@ private:
     int m_waitAct;                  // >=0: menunggu penekanan tombol fisik untuk aksi ini
     QMap<int, unsigned> m_keymap;   // kode tombol fisik -> id joypad
     // Setelan (disimpan lewat QSettings)
-    bool m_light, m_blend, m_fastGpu, m_showFps, m_bootlogo, m_stretch; int m_skip; bool m_autoSkip, m_noBlend, m_simpleSnd; int m_slot, m_view, m_vol;
+    bool m_light, m_blend, m_fastGpu, m_showFps, m_showLog, m_bootlogo, m_stretch; int m_skip; bool m_autoSkip, m_noBlend, m_simpleSnd; int m_slot, m_view, m_vol;
     int m_filter;                   // filter video (FLT_*)
     QImage m_fimg; quint32 m_fimgFc; int m_fimgEff; QSize m_fimgSrc, m_fimgTgt;   // cache hasil filter
     int m_padSize, m_padOpIdx;      // ukuran & transparansi tombol layar
+    // Tombol makro: tap sekali = ditahan terus, tap lagi = dilepas (seperti tombol di-hold)
+    int  m_macroFn[2];              // id tombol PSX yang ditahan (-1 = mati)
+    bool m_macroOn[2], m_macroHeld[2];   // status tahan & apakah jari sedang menyentuh (deteksi tap)
+    quint32 macroMask() const;
+    void stepMacro(int i, int dir);
+    void drawMacro(QPainter& p, const QRect& r, int fn, int idx, bool down);
     QPoint m_off[G_COUNT];          // pergeseran tiap kelompok tombol layar
     // Editor posisi
     bool m_editing; int m_dragGrp; QPoint m_dragStart, m_dragOff0;
@@ -67,6 +74,8 @@ private:
     static EmuWidget* s_inst;
     bool m_nativeSeen; int m_nativeLog; QMap<int, QPoint> m_nat;   // jari dari event native Symbian
     void onNativePointer(int num, int kind, const QPoint& winPos);
+    QList<QPair<QPoint, qint64> > m_relPts;   // jari yang baru lepas, ditahan sebentar (anti-kedip)
+    void refreshTouch();
     QMap<int, QPoint> m_tpts;         // jari yang sedang menyentuh (per id), diakumulasi sendiri
     int m_dbgPts, m_dbgMaxPts; quint32 m_dbgTouchEv, m_dbgMouseEv;   // diagnostik multitouch (tampil bersama FPS)
     void loadSettings(); void saveSettings(); void applySettings();
