@@ -99,6 +99,24 @@ static QString keyName(int k) {
     return s;
 }
 
+void npsx_log(const char* fmt, ...);   // core.cpp
+
+// Catat kejadian sentuh ke npsx.log hanya bila "bentuknya" berubah (jumlah jari/status), maks 400 baris.
+static void logTouch(QEvent::Type t, const QTouchEvent* te) {
+    static QString last; static int lines = 0;
+    if (lines >= 400) return;
+    QString sig = t == QEvent::TouchBegin ? "Begin" : t == QEvent::TouchEnd ? "End" : "Update";
+    sig += QString(" n=%1").arg(te->touchPoints().size());
+    foreach (const QTouchEvent::TouchPoint& tp, te->touchPoints()) {
+        char st = tp.state() == Qt::TouchPointPressed ? 'P' : tp.state() == Qt::TouchPointMoved ? 'M'
+                : tp.state() == Qt::TouchPointStationary ? 'S' : 'R';
+        sig += QString(" [id%1 %2]").arg(tp.id()).arg(st);
+    }
+    if (sig == last) return;
+    last = sig; ++lines;
+    npsx_log("TOUCH %s", sig.toLatin1().constData());
+}
+
 static QFont pxFont(int px, bool bold) {
     QFont f("Nokia Sans S60");
     f.setPixelSize(px);
@@ -306,7 +324,7 @@ void EmuWidget::pushButtons() {
 }
 
 void EmuWidget::releaseAll() {
-    m_keyMask = 0; m_touchMask = 0;
+    m_keyMask = 0; m_touchMask = 0; m_tpts.clear();
     pushButtons();
 }
 
@@ -926,9 +944,9 @@ void EmuWidget::paintEvent(QPaintEvent*) {
         }
         p.drawPixmap(6, 6, m_pmFps);
         // Diagnostik multitouch: max = jumlah jari terbanyak yang pernah dilaporkan sistem
-        QString dbg = QString("jari:%1 max:%2 tch:%3 mouse:%4 btn:%5")
+        QString dbg = QString("jari:%1 max:%2 tch:%3 mouse:%4 btn:%5 trk:%6")
             .arg(m_dbgPts).arg(m_dbgMaxPts).arg(m_dbgTouchEv).arg(m_dbgMouseEv)
-            .arg(QString::number(m_keyMask | m_touchMask, 16));
+            .arg(QString::number(m_keyMask | m_touchMask, 16)).arg(m_tpts.size());
         p.setFont(pxFont(12, false));
         p.setPen(Qt::black); p.drawText(7, 7 + m_pmFps.height() + 14, dbg);
         p.setPen(QColor(255, 255, 120)); p.drawText(6, 6 + m_pmFps.height() + 13, dbg);
@@ -1079,6 +1097,7 @@ bool EmuWidget::event(QEvent* e) {
     if (t == QEvent::MouseButtonPress || t == QEvent::MouseMove || t == QEvent::MouseButtonRelease) {
         QMouseEvent* me = static_cast<QMouseEvent*>(e);
         ++m_dbgMouseEv;
+        if (m_dbgMouseEv <= 30) npsx_log("MOUSE type=%d touchSeen=%d", (int)t, (int)m_touchSeen);
         if (m_menuOpen) {
             if (t == QEvent::MouseButtonPress) menuTap(me->pos());
             return true;
@@ -1096,6 +1115,7 @@ bool EmuWidget::event(QEvent* e) {
         m_touchSeen = true;
         QTouchEvent* te = static_cast<QTouchEvent*>(e);
         ++m_dbgTouchEv;
+        logTouch(t, te);
         m_dbgPts = te->touchPoints().size();
         if (m_dbgPts > m_dbgMaxPts) m_dbgMaxPts = m_dbgPts;
         if (m_menuOpen) {
@@ -1105,10 +1125,19 @@ bool EmuWidget::event(QEvent* e) {
         }
         if (t == QEvent::TouchBegin && !te->touchPoints().isEmpty() &&
             hitUtility(te->touchPoints().first().pos().toPoint())) return true;
-        QList<QPoint> pts;
-        foreach (const QTouchEvent::TouchPoint& tp, te->touchPoints())
-            if (tp.state() != Qt::TouchPointReleased) pts << tp.pos().toPoint();
-        applyTouch(pts);
+        // Daftar jari dikelola sendiri per id: tidak bergantung pada apakah sistem melaporkan
+        // semua jari atau hanya jari yang berubah. TouchBegin/TouchEnd selalu mereset daftar,
+        // sehingga tombol tidak bisa "nyangkut" kalau satu kejadian lepas hilang.
+        if (t == QEvent::TouchBegin) m_tpts.clear();
+        if (t == QEvent::TouchEnd) {
+            m_tpts.clear();
+        } else {
+            foreach (const QTouchEvent::TouchPoint& tp, te->touchPoints()) {
+                if (tp.state() == Qt::TouchPointReleased) m_tpts.remove(tp.id());
+                else m_tpts[tp.id()] = tp.pos().toPoint();
+            }
+        }
+        applyTouch(m_tpts.values());
         return true;
     }
     if (t == QEvent::Resize) { layoutButtons(); buildPadPixmaps(); layoutMenu(); }

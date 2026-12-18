@@ -60,6 +60,7 @@ private:
     void releaseAll();
     quint32 m_keyMask, m_touchMask;   // tombol fisik & layar sentuh dipisah, lalu di-OR
     void pushButtons();
+    QMap<int, QPoint> m_tpts;         // jari yang sedang menyentuh (per id), diakumulasi sendiri
     int m_dbgPts, m_dbgMaxPts; quint32 m_dbgTouchEv, m_dbgMouseEv;   // diagnostik multitouch (tampil bersama FPS)
     void loadSettings(); void saveSettings(); void applySettings();
     void defaultKeys(); void loadKeys(); void saveKeys(); void bindKey(int act, int key);

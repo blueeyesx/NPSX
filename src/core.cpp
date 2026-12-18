@@ -15,6 +15,12 @@ static void logPrint(const char* fmt, ...) {
     va_list ap; va_start(ap, fmt); vfprintf(g_log, fmt, ap); va_end(ap);
     fputc('\n', g_log); fflush(g_log);
 }
+// Dipakai frontend (emuwidget.cpp) untuk menulis diagnostik sentuhan ke npsx.log
+void npsx_log(const char* fmt, ...) {
+    if (!g_log) return;
+    va_list ap; va_start(ap, fmt); vfprintf(g_log, fmt, ap); va_end(ap);
+    fputc('\n', g_log); fflush(g_log);
+}
 static void RETRO_CALLCONV coreLogCb(enum retro_log_level, const char* fmt, ...) {
     if (!g_log) return;
     va_list ap; va_start(ap, fmt); vfprintf(g_log, fmt, ap); va_end(ap);
