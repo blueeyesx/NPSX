@@ -194,6 +194,7 @@ void EmuWidget::applySettings() {
     npsx_audio_set_stretch(m_stretch ? 1 : 0);
     c.setCpuClock(c.cpuClock());
     c.setRgb16(m_view == 0);
+    c.setBoot16(m_noBlend);                         // khusus BIOS: 16-bit walau tampilan 32-bit
     c.setRaw(m_filter != FLT_NONE);                 // filter butuh frame asli (resolusi PSX, RGB32)
     c.setVar("pcsx_rearmed_gpu_unai_lighting", m_light ? "enabled" : "disabled");
     c.setVar("pcsx_rearmed_gpu_unai_blending", m_blend ? "enabled" : "disabled");

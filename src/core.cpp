@@ -88,7 +88,14 @@ bool Core::envCb(unsigned cmd, void* data) {
 void Core::videoCb(const void* d, unsigned w, unsigned h, size_t pitch) {
     if (!d) return;                                   // frame di-skip oleh core
     Core& c = get();
-    if (c.m_fmt != RETRO_PIXEL_FORMAT_XRGB8888 && c.m_rgb16 && !c.m_raw) {
+    if (c.m_inBoot) {   // BIOS dianggap selesai saat layar 640 kembali ke resolusi game
+        ++c.m_bootCount;
+        if (w >= 512 && h > 256) c.m_seenHi = true;
+        else if (c.m_seenHi || c.m_bootCount > 600) c.m_inBoot = false;
+        if (c.m_bootCount > 1800) c.m_inBoot = false;   // pengaman (game yang tetap hi-res)
+    }
+    const bool use16 = c.m_rgb16 || (c.m_boot16 && c.m_inBoot);
+    if (c.m_fmt != RETRO_PIXEL_FORMAT_XRGB8888 && use16 && !c.m_raw) {
         // Fast 2x integer scaling (320x240 -> 640x480) agar Qt menggambar 1:1 tanpa stretch-blitter
         const unsigned scale2x = (w <= 320 && h <= 240) ? 2 : 1;
         const unsigned dw = w * scale2x, dh = h * scale2x;
@@ -252,6 +259,8 @@ bool Core::load(const QString& iso, const QString& sys, const QString& save) {
     defVar(c.m_vars, "pcsx_rearmed_gpu_unai_blending", "disabled");
     defVar(c.m_vars, "pcsx_rearmed_gpu_unai_ilace_force", "disabled");
     defVar(c.m_vars, "pcsx_rearmed_show_bios_bootlogo", "enabled");
+    c.m_inBoot = c.m_vars.value("pcsx_rearmed_show_bios_bootlogo") == "enabled";
+    c.m_seenHi = false; c.m_bootCount = 0;
     retro_set_environment(envCb);
     retro_set_video_refresh(videoCb);
     retro_set_audio_sample(audioCb);
@@ -316,6 +325,7 @@ bool Core::saveState(int slot) {
 
 bool Core::loadState(int slot) {
     if (!m_running) return false;
+    m_inBoot = false;   // state berada di dalam game, bukan di BIOS
     QFile f(statePath(slot));
     if (!f.open(QIODevice::ReadOnly)) return false;
     QByteArray buf = f.readAll();
