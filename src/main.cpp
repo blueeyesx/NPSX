@@ -18,7 +18,7 @@ public:
             if (we && we->Type() == EEventPointer) {
                 TPointerEvent* pe = we->Pointer();
                 int num = 0;
-                TAdvancedPointerEvent* ap = pe->AdvancedPointerEvent();
+                const TAdvancedPointerEvent* ap = pe->AdvancedPointerEvent();
                 if (ap) num = ap->PointerNumber();
                 int kind = -1;
                 if (pe->iType == TPointerEvent::EButton1Down) kind = 0;
