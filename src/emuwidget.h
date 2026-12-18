@@ -58,6 +58,8 @@ private:
     QRect menuBtnRect() const; QRect padBtnRect() const; QRect groupRect(int g) const;
     bool hitUtility(const QPoint& pos);
     void releaseAll();
+    quint32 m_keyMask, m_touchMask;   // tombol fisik & layar sentuh dipisah, lalu di-OR
+    void pushButtons();
     void loadSettings(); void saveSettings(); void applySettings();
     void defaultKeys(); void loadKeys(); void saveKeys(); void bindKey(int act, int key);
     QString keysText(unsigned id) const;

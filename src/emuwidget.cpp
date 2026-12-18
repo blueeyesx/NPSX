@@ -118,6 +118,7 @@ EmuWidget::EmuWidget(QWidget* p) : QWidget(p), m_next(0), m_showPad(true), m_men
     m_bootlogo(true), m_stretch(true), m_skip(0), m_autoSkip(true), m_noBlend(true), m_simpleSnd(false), m_slot(1), m_view(0), m_vol(50), m_filter(0), m_fimgFc(0), m_fimgEff(-1), m_padSize(1), m_padOpIdx(1),
     m_editing(false), m_dragGrp(-1), m_lastFc(0), m_navKey(0) {
     m_fpsRun = m_fpsDraw = 0; m_fpsT = 0;
+    m_keyMask = 0; m_touchMask = 0;
     setAttribute(Qt::WA_AcceptTouchEvents);
     setAttribute(Qt::WA_OpaquePaintEvent);
     setFocusPolicy(Qt::StrongFocus);
@@ -295,8 +296,16 @@ void EmuWidget::stop() {
     Core::get().unload();
 }
 
+// Status tombol = tombol fisik ATAU sentuhan, sehingga keduanya bisa dipakai bersamaan
+// dan tidak saling menimpa (mis. D-pad fisik + tombol bulat layar).
+void EmuWidget::pushButtons() {
+    quint32 m = m_keyMask | m_touchMask;
+    for (unsigned id = 0; id < 16; ++id) Core::get().setButton(id, (m >> id) & 1);
+}
+
 void EmuWidget::releaseAll() {
-    for (unsigned id = 0; id < 16; ++id) Core::get().setButton(id, false);
+    m_keyMask = 0; m_touchMask = 0;
+    pushButtons();
 }
 
 void EmuWidget::frame() {              // pacing dengan catch-up agar kompensasi tick timer 15.6ms Symbian
@@ -1019,18 +1028,19 @@ void EmuWidget::applyTouch(const QList<QPoint>& pts) {
         if (ax * 1000 >= ay * 414) dir[dx < 0 ? 0 : 1] = true;
         if (ay * 1000 >= ax * 414) dir[dy < 0 ? 2 : 3] = true;
     }
-    Core::get().setButton(RETRO_DEVICE_ID_JOYPAD_LEFT,  dir[0]);
-    Core::get().setButton(RETRO_DEVICE_ID_JOYPAD_RIGHT, dir[1]);
-    Core::get().setButton(RETRO_DEVICE_ID_JOYPAD_UP,    dir[2]);
-    Core::get().setButton(RETRO_DEVICE_ID_JOYPAD_DOWN,  dir[3]);
+    quint32 tm = 0;
+    if (dir[0]) tm |= 1u << RETRO_DEVICE_ID_JOYPAD_LEFT;
+    if (dir[1]) tm |= 1u << RETRO_DEVICE_ID_JOYPAD_RIGHT;
+    if (dir[2]) tm |= 1u << RETRO_DEVICE_ID_JOYPAD_UP;
+    if (dir[3]) tm |= 1u << RETRO_DEVICE_ID_JOYPAD_DOWN;
 
     foreach (const Btn& b, m_btns) {
-        if (b.kind == K_DPAD) continue;
-        bool down = false;
+        if (b.kind == K_DPAD || b.id >= 16) continue;
         foreach (const QPoint& pt, pts)
-            if (b.r.adjusted(-6, -6, 6, 6).contains(pt)) down = true;
-        Core::get().setButton(b.id, down);
+            if (b.r.adjusted(-6, -6, 6, 6).contains(pt)) { tm |= 1u << b.id; break; }
     }
+    m_touchMask = tm;
+    pushButtons();
 }
 
 bool EmuWidget::event(QEvent* e) {
@@ -1175,12 +1185,12 @@ void EmuWidget::keyPressEvent(QKeyEvent* e) {
 
     if (reserved) { openMenu(); return; }
     unsigned id = keyToId(k);
-    if (id < 16) { if (!e->isAutoRepeat()) Core::get().setButton(id, true); return; }
+    if (id < 16) { if (!e->isAutoRepeat()) { m_keyMask |= 1u << id; pushButtons(); } return; }
     if (k == Qt::Key_Tab || k == Qt::Key_H) togglePad();
 }
 
 void EmuWidget::keyReleaseEvent(QKeyEvent* e) {
     if (m_navKey && e->key() == m_navKey && !e->isAutoRepeat()) { m_navT.stop(); m_navKey = 0; }
     unsigned id = keyToId(e->key());
-    if (id < 16 && !e->isAutoRepeat()) Core::get().setButton(id, false);
+    if (id < 16 && !e->isAutoRepeat()) { m_keyMask &= ~(1u << id); pushButtons(); }
 }
