@@ -18,24 +18,32 @@
 #include <QGLWidget>
 #include <QGLFormat>
 #include <QPaintEngine>
+#include <QTimer>
+#ifdef QT_OPENGL_ES_2
+#include <GLES2/gl2.h>
+#define NPSX_GLRAW 1      // jalur OpenGL ES 2.0 langsung (tanpa paint engine Qt)
+#endif
 #endif
 
 extern "C" void npsx_audio_set_stretch(int on);   // symbian_audio.cpp
 void npsx_log(const char* fmt, ...);   // core.cpp
 
 #ifdef NPSX_GL
-// Permukaan OpenGL ES di atas EmuWidget. Semua gambar (video, tombol, menu) tetap digambar oleh
-// EmuWidget::paintScene lewat QPainter; di sini QPainter memakai paint engine OpenGL, sehingga
-// video menjadi tekstur dan tombol/menu digambar oleh GPU. Input dilempar balik ke EmuWidget.
+// Permukaan OpenGL ES di atas EmuWidget. Jalur utama (NPSX_GLRAW, OpenGL ES 2.0 langsung): video dan lapisan UI
+// (tombol, FPS, menu - digambar di gambar raster biasa) diunggah sebagai tekstur dan digambar sebagai dua segi empat
+// oleh GPU. Paint engine OpenGL milik Qt TIDAK dipakai (crash di Symbian). Input dilempar balik ke EmuWidget.
 class GlSurface : public QGLWidget {
 public:
     GlSurface(EmuWidget* emu, const QGLFormat& fmt) : QGLWidget(fmt, emu), m_emu(emu) {
+#ifdef NPSX_GLRAW
+        m_prog = 0; m_texV = 0; m_texU = 0; m_uTex = m_uSwap = 0;
+        m_vw = m_vh = m_vfmt = 0; m_uw = m_uh = m_ufmt = 0; m_sig = 0; m_n = 0;
+#endif
         setAttribute(Qt::WA_AcceptTouchEvents);
         setAutoFillBackground(false);
         setFocusPolicy(Qt::NoFocus);
     }
 protected:
-    void paintEvent(QPaintEvent*) { m_emu->glPaint(this); }
     bool event(QEvent* e) {
         switch (e->type()) {
         case QEvent::MouseButtonPress: case QEvent::MouseMove: case QEvent::MouseButtonRelease:
@@ -45,8 +53,125 @@ protected:
         }
         return QGLWidget::event(e);
     }
+#ifdef NPSX_GLRAW
+    static GLuint compileSh(GLenum type, const char* src) {
+        GLuint sh = glCreateShader(type);
+        glShaderSource(sh, 1, &src, 0);
+        glCompileShader(sh);
+        GLint ok = 0; glGetShaderiv(sh, GL_COMPILE_STATUS, &ok);
+        if (!ok) { char buf[256]; GLsizei n = 0; glGetShaderInfoLog(sh, 255, &n, buf); buf[n] = 0; npsx_log("GL shader gagal: %s", buf); }
+        return sh;
+    }
+    void initializeGL() {
+        npsx_log("GL raw: initializeGL");
+        const char* vs = "attribute vec2 a_pos; attribute vec2 a_uv; varying vec2 v_uv;\n"
+                         "void main() { gl_Position = vec4(a_pos, 0.0, 1.0); v_uv = a_uv; }\n";
+        const char* fs = "precision mediump float; varying vec2 v_uv; uniform sampler2D u_tex; uniform float u_swap;\n"
+                         "void main() { vec4 c = texture2D(u_tex, v_uv); if (u_swap > 0.5) c = c.bgra; gl_FragColor = c; }\n";
+        GLuint v = compileSh(GL_VERTEX_SHADER, vs), f = compileSh(GL_FRAGMENT_SHADER, fs);
+        m_prog = glCreateProgram();
+        glAttachShader(m_prog, v); glAttachShader(m_prog, f);
+        glBindAttribLocation(m_prog, 0, "a_pos"); glBindAttribLocation(m_prog, 1, "a_uv");
+        glLinkProgram(m_prog);
+        GLint ok = 0; glGetProgramiv(m_prog, GL_LINK_STATUS, &ok);
+        if (!ok) { char buf[256]; GLsizei n = 0; glGetProgramInfoLog(m_prog, 255, &n, buf); buf[n] = 0; npsx_log("GL link gagal: %s", buf); }
+        m_uTex = glGetUniformLocation(m_prog, "u_tex"); m_uSwap = glGetUniformLocation(m_prog, "u_swap");
+        glGenTextures(1, &m_texV); glGenTextures(1, &m_texU);
+        glDisable(GL_DEPTH_TEST);
+        npsx_log("GL raw: shader ok=%d vendor=%s renderer=%s", (int)ok, (const char*)glGetString(GL_VENDOR), (const char*)glGetString(GL_RENDERER));
+    }
+    void resizeGL(int w, int h) { glViewport(0, 0, w, h); }
+    // unggah gambar ke tekstur (alokasi ulang hanya bila ukuran/format berubah) + atur filter
+    void upload(GLuint tex, int w, int h, GLenum fmt, GLenum type, const void* data, int& cw, int& ch, int& cf, bool linear) {
+        glBindTexture(GL_TEXTURE_2D, tex);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        if (cw != w || ch != h || cf != (int)type) {
+            glTexImage2D(GL_TEXTURE_2D, 0, fmt, w, h, 0, fmt, type, data);
+            cw = w; ch = h; cf = (int)type;
+        } else {
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, fmt, type, data);
+        }
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, linear ? GL_LINEAR : GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, linear ? GL_LINEAR : GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    }
+    void quad(const QRect& r) {
+        const float W = (float)width(), H = (float)height();
+        const float x0 = r.left() * 2.0f / W - 1.0f, x1 = (r.right() + 1) * 2.0f / W - 1.0f;
+        const float y0 = 1.0f - r.top() * 2.0f / H, y1 = 1.0f - (r.bottom() + 1) * 2.0f / H;
+        const GLfloat vtx[16] = { x0, y0, 0.0f, 0.0f,   x1, y0, 1.0f, 0.0f,   x0, y1, 0.0f, 1.0f,   x1, y1, 1.0f, 1.0f };
+        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 16, vtx);
+        glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 16, vtx + 2);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    }
+    void paintGL() {
+        const bool lg = (m_n < 3); ++m_n;
+        if (lg) npsx_log("GL raw #%d: mulai %dx%d", m_n, width(), height());
+        glViewport(0, 0, width(), height());
+        glDisable(GL_BLEND);
+        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glUseProgram(m_prog);
+        glUniform1i(m_uTex, 0);
+        glActiveTexture(GL_TEXTURE0);
+        glEnableVertexAttribArray(0); glEnableVertexAttribArray(1);
+        if (lg) npsx_log("GL raw #%d: siap", m_n);
+
+        const QImage& f = Core::get().frame();
+        if (!f.isNull()) {
+            QRect r = m_emu->targetRect(f);
+            bool smooth = false;
+            const QImage* img = m_emu->filtered(f, r.size(), smooth);
+            QImage conv;
+            const QImage::Format fm = img->format();
+            if ((fm != QImage::Format_RGB16 && fm != QImage::Format_RGB32) || (fm == QImage::Format_RGB16 && (img->width() & 1))) {
+                conv = img->convertToFormat(QImage::Format_RGB32); img = &conv;
+            }
+            const bool rgb16 = (img->format() == QImage::Format_RGB16);
+            if (lg) npsx_log("GL raw #%d: video %dx%d %s", m_n, img->width(), img->height(), rgb16 ? "RGB565" : "RGBA8888");
+            upload(m_texV, img->width(), img->height(), rgb16 ? GL_RGB : GL_RGBA,
+                   rgb16 ? GL_UNSIGNED_SHORT_5_6_5 : GL_UNSIGNED_BYTE, img->constBits(), m_vw, m_vh, m_vfmt,
+                   smooth || m_emu->m_glBilinear);
+            if (lg) npsx_log("GL raw #%d: video terunggah", m_n);
+            glUniform1f(m_uSwap, rgb16 ? 0.0f : 1.0f);
+            quad(r);
+            if (lg) npsx_log("GL raw #%d: video tergambar", m_n);
+        }
+
+        // Lapisan UI (tombol layar, FPS, menu): digambar di gambar raster hanya bila berubah, lalu jadi satu tekstur
+        const QSize sz = size();
+        const bool always = m_emu->m_menuOpen || m_emu->m_editing || m_emu->m_showLog;
+        const quint32 sig = m_emu->uiSig();
+        if (always || sig != m_sig || m_ov.size() != sz) {
+            m_ov = QImage(sz, QImage::Format_ARGB32_Premultiplied);
+            m_ov.fill(0);
+            { QPainter q(&m_ov); m_emu->paintUi(q); }
+            if (lg) npsx_log("GL raw #%d: UI digambar", m_n);
+            upload(m_texU, m_ov.width(), m_ov.height(), GL_RGBA, GL_UNSIGNED_BYTE, m_ov.constBits(), m_uw, m_uh, m_vfmtU(), false);
+            m_sig = sig;
+            if (lg) npsx_log("GL raw #%d: UI terunggah", m_n);
+        } else {
+            glBindTexture(GL_TEXTURE_2D, m_texU);
+        }
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        glUniform1f(m_uSwap, 1.0f);
+        quad(QRect(0, 0, sz.width(), sz.height()));
+        glDisable(GL_BLEND);
+        if (lg) npsx_log("GL raw #%d: selesai, glGetError=0x%x", m_n, (unsigned)glGetError());
+        if (m_n == 1) QTimer::singleShot(800, m_emu, SLOT(glGuardOff()));   // gambar pertama aman -> lepas penanda crash
+    }
+    int& m_vfmtU() { return m_ufmt; }
+#else
+    void paintEvent(QPaintEvent*) { m_emu->glPaint(this); }
+#endif
 private:
     EmuWidget* m_emu;
+#ifdef NPSX_GLRAW
+    GLuint m_prog, m_texV, m_texU; GLint m_uTex, m_uSwap;
+    int m_vw, m_vh, m_vfmt, m_uw, m_uh, m_ufmt; quint32 m_sig; int m_n; QImage m_ov;
+#endif
 };
 #endif
 
@@ -244,7 +369,7 @@ void EmuWidget::loadSettings() {
     if (m_skip < 0 || m_skip > 4) m_skip = 0;
     if (m_autoSkip && m_skip == 0) m_skip = 1;
     if (m_slot < 1 || m_slot > 5) m_slot = 1;
-    if (m_view < 0 || m_view > 5) m_view = 0;
+    if (m_view < 0 || m_view > 5 || m_view == 1 || m_view == 2) m_view = 0;   // 1 & 2 sudah dihapus (isinya sama dengan 0)
     if (s.value("gpuguard", false).toBool()) {           // sesi sebelumnya berhenti saat OpenGL ES dinyalakan: kembali ke mode CPU
         if (m_view == 5) m_view = 0;
         m_gpuErr = "crash terdeteksi";
@@ -755,7 +880,7 @@ QString EmuWidget::itemText(int id) const {
     case MI_CONTROLS: return "Atur tombol  >";
     case MI_EXIT:     return "Keluar ke daftar game";
     case MI_VIEW: {
-        const char* v[6] = { "4:3 (32-bit)", "4:3 (16-bit) Native", "4:3 (32-bit) + Bilinear", "1:1 (16-bit)", "1:1 (32-bit)", "OpenGL ES" };
+        const char* v[6] = { "VGA (16-bit)", "VGA (16-bit)", "VGA (16-bit)", "Native (16-bit)", "Native (32-bit)", "OpenGL ES" };
         return QString("Tampilan: ") + v[m_view] + ((m_view == 5 && !m_gpuErr.isEmpty()) ? " (" + m_gpuErr + ")" : QString()); }
     case MI_FILTER:   return QString("Filter: ") + fltName(m_filter);
     case MI_DRC:      return QString("Dynarec CPU: ") + (!Core::get().dynarecSupported() ? "tidak tersedia" : (Core::get().dynarec() ? "ON" : (Core::get().dynarecCrashed() ? "OFF (crash terdeteksi)" : "OFF")));
@@ -881,7 +1006,7 @@ void EmuWidget::activate(int id) {
     case MI_STRETCH:  m_stretch = !m_stretch; break;
     case MI_VOL:      m_vol = m_vol >= 400 ? 0 : stepVol(m_vol, 1); break;
     case MI_VOLP:     m_vol = m_vol < 10 ? 10 : m_vol < 25 ? 25 : m_vol < 50 ? 50 : 10; break;
-    case MI_VIEW:     m_view = (m_view + 1) % 6; m_gpuErr.clear(); break;
+    case MI_VIEW:     m_view = (m_view + 1) % 6; while (m_view == 1 || m_view == 2) ++m_view; m_gpuErr.clear(); break;   // 1 & 2 dihapus: 0 = VGA (16-bit)
     case MI_FILTER:   stepFilter(1); break;
     case MI_LIGHT:    m_light = !m_light; break;
     case MI_BLEND:    m_blend = !m_blend; break;
@@ -1034,6 +1159,13 @@ void EmuWidget::paintEvent(QPaintEvent*) {
     paintScene(p, false);
 }
 
+void EmuWidget::glGuardOff() {
+    if (!m_gpuGuard) return;
+    m_gpuGuard = false;
+    QSettings s("NRetro", "NPSX"); s.remove("gpuguard"); s.sync();
+    npsx_log("GPU: gambar pertama aman, penanda crash dihapus");
+}
+
 void EmuWidget::refresh() {
 #ifdef NPSX_GL
     if (m_gl && m_gl->isVisible()) { m_gl->update(); return; }
@@ -1058,10 +1190,7 @@ void EmuWidget::glPaint(QPaintDevice* dev) {
     p.end();
     if (g_glLog) npsx_log("GL gambar #%d: selesai", pn);
     g_glLog = false;
-    if (m_gpuGuard) {                                  // gambar pertama sukses: lepas penanda crash
-        m_gpuGuard = false;
-        QSettings s("NRetro", "NPSX"); s.remove("gpuguard"); s.sync();
-    }
+    if (m_gpuGuard) QTimer::singleShot(800, this, SLOT(glGuardOff()));   // gambar pertama sukses: lepas penanda crash
 #else
     Q_UNUSED(dev);
 #endif
@@ -1086,7 +1215,11 @@ void EmuWidget::syncGl() {
                 return;
             }
             m_gl = g;
-            npsx_log("GPU OpenGL ES: permukaan dibuat");
+#ifdef NPSX_GLRAW
+            npsx_log("GPU OpenGL ES: permukaan dibuat (OpenGL ES 2.0 langsung)");
+#else
+            npsx_log("GPU OpenGL ES: permukaan dibuat (QPainter-OpenGL)");
+#endif
         }
         m_gl->setGeometry(0, 0, width(), height());
         m_gl->show(); m_gl->raise();
@@ -1135,6 +1268,31 @@ void EmuWidget::paintScene(QPainter& p, bool gl) {
             p.setCompositionMode(QPainter::CompositionMode_SourceOver);
         }
     }
+    if (gl) {   // jalur QPainter-OpenGL (cadangan bila OpenGL ES 2.0 langsung tidak ada): UI jadi satu gambar
+        QImage ov(size(), QImage::Format_ARGB32_Premultiplied);
+        ov.fill(0);
+        { QPainter q(&ov); paintUi(q); }
+        p.drawImage(0, 0, ov);
+    } else {
+        paintUi(p);
+    }
+}
+
+quint32 EmuWidget::uiSig() {
+    quint32 h = 17;
+    for (int i = 0; i < m_btns.size(); ++i) {
+        bool down = (m_btns[i].kind == K_MACRO) ? m_macroOn[m_btns[i].id - 100] : Core::get().pressed(m_btns[i].id);
+        h = h * 31 + (down ? 1 : 0);
+    }
+    h = h * 31 + (m_macroOn[0] ? 1 : 0) + (m_macroOn[1] ? 2 : 0);
+    h = h * 31 + (m_showPad ? 1 : 0) + (m_showFps ? 2 : 0);
+    h = h * 31 + (quint32)qHash(m_fpsText);
+    h = h * 31 + (quint32)(m_pmPad.cacheKey() & 0xffff) + (quint32)(m_pmMenu.cacheKey() & 0xffff) + (quint32)(m_dpadBase.cacheKey() & 0xffff);
+    h = h * 31 + (quint32)m_pmIdle.size();
+    return h;
+}
+
+void EmuWidget::paintUi(QPainter& p) {
     if (m_editing) p.fillRect(rect(), QColor(0, 0, 0, 110));
 
     // Opasitas sudah dihitung di buildPadPixmaps(): di sini cukup drawPixmap biasa.
@@ -1165,20 +1323,7 @@ void EmuWidget::paintScene(QPainter& p, bool gl) {
         p.drawPixmap(6, 6, m_pmFps);
     }
 
-    if (g_glLog) npsx_log("GL tahap: tombol selesai");
-    if (gl) {
-        // Teks, rounded rect, dan menu digambar di gambar raster biasa lalu dikirim ke GPU sebagai satu tekstur
-        // (menghindari jalur teks/path paint engine OpenGL ES yang tidak stabil di Symbian).
-        if (m_showLog || m_editing || m_menuOpen) {
-            QImage ov(size(), QImage::Format_ARGB32_Premultiplied);
-            ov.fill(0);
-            { QPainter q(&ov); paintOverlay(q); }
-            p.drawImage(0, 0, ov);
-        }
-        if (g_glLog) npsx_log("GL tahap: overlay selesai");
-    } else {
-        paintOverlay(p);
-    }
+    paintOverlay(p);
 }
 
 void EmuWidget::paintOverlay(QPainter& p) {

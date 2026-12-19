@@ -34,7 +34,7 @@ signals: void exited();      // kembali ke daftar game
 protected:
     void paintEvent(QPaintEvent*); void keyPressEvent(QKeyEvent*); void keyReleaseEvent(QKeyEvent*);
     bool event(QEvent*);
-private slots: void frame(); void navTick();
+private slots: void frame(); void navTick(); void glGuardOff();
 private:
     struct Btn { QRect r; unsigned id; const char* label; int grp; int kind; int sym; };
     struct Item { QRect r; int id; };
@@ -91,6 +91,8 @@ private:
     void togglePad(); void navStep(int key);
     // GPU OpenGL ES: gambar game dikirim sebagai tekstur, GPU yang memperbesar (bilinear). Menu CPU > GPU OpenGL ES.
     void paintScene(QPainter& p, bool gl);     // seluruh gambar layar (dipakai jalur CPU & jalur GPU)
+    void paintUi(QPainter& p);                 // tombol layar + FPS + overlay (semua di atas video)
+    quint32 uiSig();                           // tanda perubahan tampilan tombol/FPS (untuk memutuskan unggah ulang tekstur UI)
     void paintOverlay(QPainter& p);            // FPS/log/editor/menu (teks & bentuk): selalu lewat raster, bukan GPU
     void glPaint(QPaintDevice* dev);           // dipanggil GlSurface::paintEvent
     void refresh();                            // minta gambar ulang (ke permukaan GPU bila aktif)
