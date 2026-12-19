@@ -5,6 +5,7 @@ QT += core gui multimedia
 # hapus dua baris di bawah: aplikasi tetap jadi, menu GPU menampilkan "tidak ada di build ini".
 QT += opengl
 DEFINES += NPSX_GL
+symbian: LIBS += -llibGLESv2     # OpenGL ES 2.0 dipanggil langsung
 TARGET = NPSX
 TEMPLATE = app
 VERSION = 0.1.0
