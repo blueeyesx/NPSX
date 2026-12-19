@@ -47,7 +47,7 @@ Belum pernah dijalankan: instalasi senyap Qt SDK (`.github/ci/qtsdk-install.qs`)
 
 ## GPU OpenGL ES
 - Pilih di Menu > Video > Tampilan: **OpenGL ES** (mode ke-6). Mode lain tetap jalur CPU.
-- Di mode ini core hanya memberi frame asli (320x240); frame dikirim ke GPU sebagai tekstur dan GPU yang memperbesar ke layar. Video dan lapisan UI (tombol layar, FPS, menu; digambar di gambar raster hanya saat berubah) diunggah sebagai dua tekstur dan digambar GPU lewat OpenGL ES 2.0 langsung (shader sendiri). Paint engine OpenGL milik Qt tidak dipakai karena crash di Symbian.
+- Di mode ini core hanya memberi frame asli 16-bit RGB565 (320x240, tanpa konversi ke 32-bit); frame dikirim ke GPU sebagai tekstur dan GPU yang memperbesar ke layar. Video dan lapisan UI (tombol layar, FPS, menu; digambar di gambar raster hanya saat berubah) diunggah sebagai dua tekstur dan digambar GPU lewat OpenGL ES 2.0 langsung (shader sendiri). Paint engine OpenGL milik Qt tidak dipakai karena crash di Symbian.
 - Menu > CPU > **Filter GPU OpenGL ES: None / Bilinear** (default Bilinear): None = piksel tajam (nearest), Bilinear = halus. Hanya berlaku di mode OpenGL ES.
 - Filter video CPU (HQ, xBRZ, dll.) tetap dikerjakan CPU; hasilnya diunggah sebagai tekstur.
 - Pengaman: sebelum permukaan GPU dibuat, tanda `gpuguard` ditulis; dihapus setelah gambar pertama berhasil. Jika aplikasi crash, peluncuran berikutnya otomatis kembali ke mode tampilan CPU ("crash terdeteksi"). Bila OpenGL gagal dibuat, mode juga kembali ke CPU.
