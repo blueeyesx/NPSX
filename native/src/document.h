@@ -1,7 +1,7 @@
 #ifndef NPSX_DOCUMENT_H
 #define NPSX_DOCUMENT_H
 
-#include < akndoc.h >
+#include <akndoc.h>
 
 class CNpsxDocument : public CAknDocument
     {
