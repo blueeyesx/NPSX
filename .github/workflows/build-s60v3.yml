@@ -79,6 +79,13 @@ jobs:
           ls -l "$(command -v perl)"
           cd "$GITHUB_WORKSPACE/native/group"
           bldmake bldfiles
+
+          # GnuPoc-generated makefiles call `perl` through a legacy recipe.
+          # Pin that recipe to Ubuntu Perl so a stale toolchain PATH entry cannot shadow it.
+          find "$EPOCROOT/epoc32/build" -type f -name "gcce.make" -print -exec \
+            sed -i "s|perl -S makmake.pl|/usr/bin/perl -S makmake.pl|g" {} \;
+          grep -R -n "makmake.pl" "$EPOCROOT/epoc32/build" || true
+
           abld build gcce urel
 
           EXE="$EPOCROOT/epoc32/release/gcce/urel/NPSX.exe"
