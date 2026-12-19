@@ -1,0 +1,98 @@
+name: NPSX build (S60 3rd Ed FP1/FP2 - N95 8GB, N82, N86, E72, C5)
+
+# BELUM PERNAH DIJALANKAN. Qt SDK 1.2.1 hanya memuat Symbian^3/Anna (Qt 4.7.4). Untuk S60 3rd Edition
+# dibutuhkan: S60 3rd Ed FP2 SDK + Qt 4.6.3 untuk S60 + Open C/C++ plug-in. Siapkan SATU arsip .7z
+# berisi SDK itu (isi: epoc32/...), taruh di hosting Anda, lalu isi variabel repo (Settings > Variables):
+#   S60V3_SDK_URL  = tautan arsip .7z SDK siap pakai (hasil instalasi SDK + Qt 4.6.3 + Open C)
+#   GCCE_URL       = (opsional) sama dengan build.yml
+on:
+  workflow_dispatch:
+
+env:
+  GCCE_URL: ${{ vars.GCCE_URL || 'https://github.com/blueeyesx/SDK-Symbian-3-Anna-And-Belle/releases/download/gcce4.6.3/arm-2012.03-42-arm-none-symbianelf-i686-mingw32.1.tar.bz2' }}
+  S60V3_SDK_URL: ${{ vars.S60V3_SDK_URL }}
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults: { run: { shell: pwsh } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: true, fetch-depth: 1 }
+
+      - name: Periksa variabel
+        run: if (-not $env:S60V3_SDK_URL) { throw "Isi variabel repo S60V3_SDK_URL dulu (lihat komentar di atas file ini)." }
+
+      - name: Unduh SDK S60 3rd + Qt 4.6.3 dan GCCE
+        run: |
+          $ErrorActionPreference = "Stop"
+          Invoke-WebRequest -Uri $env:S60V3_SDK_URL -OutFile "$env:RUNNER_TEMP\sdk.7z"
+          New-Item -ItemType Directory -Force -Path "C:\S60SDK" | Out-Null
+          & 7z x -y "-oC:\S60SDK" "$env:RUNNER_TEMP\sdk.7z" | Out-Null
+          Invoke-WebRequest -Uri $env:GCCE_URL -OutFile "$env:RUNNER_TEMP\gcce.tar.bz2"
+          New-Item -ItemType Directory -Force -Path "C:\gcce" | Out-Null
+          tar -xjf "$env:RUNNER_TEMP\gcce.tar.bz2" -C "C:\gcce"
+
+      - name: Tambal core (platform symbian_s60v3 + dynarec)
+        run: |
+          $ErrorActionPreference = "Stop"
+          git -C vendor/pcsx_rearmed submodule update --init --depth 1 deps/libretro-common
+          @'
+          from pathlib import Path
+          mk = Path("vendor/pcsx_rearmed/Makefile.libretro"); src = mk.read_text(encoding="utf-8")
+          blk = Path("patches/symbian-s60v3.patch.txt").read_text(encoding="utf-8")
+          blk = "\n".join(l for l in blk.splitlines() if not l.lstrip().startswith("#")).strip() + "\n\n"
+          if "$(platform), symbian_s60v3" not in src:
+              src = src.replace("# Xbox 360", blk + "# Xbox 360", 1)
+          if "$(OBJDIR)/%.o: %.s" not in src:
+              src += "\n$(OBJDIR)/%.o: %.s\n\t@mkdir -p $(dir $@)\n\t$(CC) $(CFLAGS) -c -o $@ $<\n"
+          mk.write_text(src, encoding="utf-8")
+          '@ | python -
+          python patches/dynarec/patch_dynarec.py vendor/pcsx_rearmed
+          if ($LASTEXITCODE -ne 0) { throw "patch_dynarec.py gagal" }
+
+      - name: Bangun core statis (ARMv6, soft-float)
+        working-directory: vendor/pcsx_rearmed
+        run: |
+          $ErrorActionPreference = "Stop"
+          $gcceBin = (Get-ChildItem C:\gcce -Recurse -File -Filter arm-none-symbianelf-gcc.exe | Select-Object -First 1).DirectoryName
+          $env:PATH = "$gcceBin;C:\Program Files\Git\usr\bin;$env:PATH"
+          $sdk = "C:/S60SDK"
+          $compat = (Resolve-Path "..\..\patches\compat").Path -replace '\\','/'
+          $extra = (@("platform","platform/mw","mw","app") | Where-Object { Test-Path "$sdk/epoc32/include/$_" } |
+                    ForEach-Object { "-isystem $sdk/epoc32/include/$_" }) -join ' '
+          for ($try = 1; $try -le 3; $try++) {
+            & make -k -f Makefile.libretro platform=symbian_s60v3 -j4 SYMBIAN_SDK=$sdk NPSX_COMPAT=$compat "SYMBIAN_EXTRA_INC=$extra" `
+              CC=arm-none-symbianelf-gcc CXX=arm-none-symbianelf-g++ AR=arm-none-symbianelf-ar LD=arm-none-symbianelf-ld `
+              DYNAREC=ari64 PARTIAL_LINKING=1 GNU_LINKER=1 HAVE_PHYSICAL_CDROM=0 USE_LIBRETRO_VFS=0 USE_ASYNC_CDROM=0 `
+              USE_ASYNC_GPU=0 USE_ASYNC_SPU=0 NDRC_THREAD=0 LIBPTHREAD= LIBDL= LIBM= HAVE_CHD=0 USE_MINIZ=1 NO_MMAP=1 NO_POSIX_MEMALIGN=1
+            if ($LASTEXITCODE -eq 0) { break }
+          }
+          if ($LASTEXITCODE -ne 0) { throw "Gagal membangun core" }
+          New-Item -ItemType Directory -Force -Path "..\..\core\include" | Out-Null
+          Copy-Item pcsx_rearmed_libretro_symbian.a "..\..\core\libpcsx_rearmed_libretro_symbian.a" -Force
+          Copy-Item deps\libretro-common\include\libretro.h "..\..\core\include\libretro.h" -Force
+
+      - name: Bangun NPSX (CONFIG+=s60v3) menjadi SIS
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:EPOCROOT = "\S60SDK\"
+          $gcceBin = (Get-ChildItem C:\gcce -Recurse -File -Filter arm-none-symbianelf-gcc.exe | Select-Object -First 1).DirectoryName
+          $env:PATH = "C:\S60SDK\bin;C:\S60SDK\epoc32\tools;$gcceBin;$env:PATH"
+          foreach ($cfg in @("urel","udeb")) {
+            $d = "C:\S60SDK\epoc32\release\armv5\$cfg"; New-Item -ItemType Directory -Force -Path $d | Out-Null
+            Copy-Item core\libpcsx_rearmed_libretro_symbian.a "$d\pcsx_rearmed_libretro_symbian.lib" -Force
+          }
+          qmake -spec symbian-abld CONFIG+=s60v3 NPSX.pro
+          Get-ChildItem -Recurse -Filter bld.inf | ForEach-Object {
+            (Get-Content $_.FullName) | ForEach-Object { ($_ -replace '(?i)\bARMV6\b\s*','').TrimEnd() } | Set-Content $_.FullName -Encoding ASCII }
+          make release-gcce
+          if ($LASTEXITCODE -ne 0) { throw "release-gcce gagal" }
+          make sis
+          if ($LASTEXITCODE -ne 0) { throw "sis gagal" }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Get-ChildItem -Recurse -File -Include *.sis,*.sisx | Copy-Item -Destination dist -Force
+
+      - uses: actions/upload-artifact@v4
+        with: { name: NPSX-S60v3-SIS, path: dist/*, if-no-files-found: error }

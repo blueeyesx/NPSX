@@ -28,30 +28,6 @@ jobs:
           submodules: true      # hanya vendor/pcsx_rearmed (tidak rekursif, jauh lebih cepat)
           fetch-depth: 1
 
-      - name: Extract S60v3 source archive
-        run: |
-          $ErrorActionPreference = "Stop"
-          if (-not (Test-Path "NPSX-main-s60v3.zip")) {
-            throw "NPSX-main-s60v3.zip tidak ditemukan di root branch S60v3"
-          }
-          @'
-          import zipfile
-          from pathlib import Path
-          archive = Path("NPSX-main-s60v3.zip")
-          with zipfile.ZipFile(archive) as z:
-              for item in z.infolist():
-                  name = item.filename.replace("\\", "/")
-                  if name == ".github/workflows/build.yml":
-                      continue
-                  target = Path(name)
-                  if target.is_absolute() or ".." in target.parts:
-                      raise SystemExit("Path arsip tidak aman: " + name)
-              z.extractall(".")
-          archive.unlink()
-          print("Arsip S60v3 berhasil diekstrak ke root repository.")
-          '@ | python -
-          if ($LASTEXITCODE -ne 0) { throw "Ekstraksi ZIP gagal" }
-
       - name: Cache Qt SDK
         id: cache-qtsdk
         uses: actions/cache/restore@v4
