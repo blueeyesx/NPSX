@@ -12,7 +12,7 @@ private:
     void ConstructL(const TRect& aRect);
     void Draw(const TRect& aRect) const;
     void HandlePointerEventL(const TPointerEvent& aEvent);
-    void HandleKeyEventL(const TKeyEvent& aKeyEvent, TEventCode aType);
+    TKeyResponse OfferKeyEventL(const TKeyEvent& aKeyEvent, TEventCode aType);
     };
 
 #endif
