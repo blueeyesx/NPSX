@@ -102,7 +102,8 @@ private:
     int m_fpsLock; qint64 m_lastDrawMs;   // Kunci FPS (0 = OFF, 10..60 kelipatan 5)
     void stepFpsLock(int dir);
     bool itemDim(int id) const;           // item menu yang sedang tidak berlaku (diberi warna abu-abu)
-    bool scanLvlOn() const { return m_view == 5 && m_glFilter == 2; }   // Level Scanlines hanya bisa diubah bila Tampilan = OpenGL ES dan Filter GPU = Scanlines QString m_gpuErr; GlSurface* m_gl;
+    bool scanLvlOn() const { return m_view == 5 && m_glFilter == 2; }   // Level Scanlines hanya bisa diubah bila Tampilan = OpenGL ES dan Filter GPU = Scanlines
+    QString m_gpuErr; GlSurface* m_gl;
     QRect targetRect(const QImage& f) const;
     const QImage* filtered(const QImage& f, const QSize& tsz, bool& smooth);
     void stepFilter(int dir);
