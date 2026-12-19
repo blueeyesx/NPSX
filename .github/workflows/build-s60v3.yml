@@ -77,17 +77,13 @@ jobs:
           mkdir -p "$PERL_SHIM_DIR"
           printf '#!/bin/sh\nexec /usr/bin/perl "$@"\n' > "$PERL_SHIM_DIR/perl"
           chmod 755 "$PERL_SHIM_DIR/perl"
-          if [ -d "$EPOCROOT/epoc32/tools" ]; then
-            printf '#!/bin/sh\nexec /usr/bin/perl "$@"\n' > "$EPOCROOT/epoc32/tools/perl"
-            chmod 755 "$EPOCROOT/epoc32/tools/perl"
-          fi
           export PATH="$PERL_SHIM_DIR:$EPOCROOT/epoc32/tools:/usr/bin:/bin:$PATH"
 
           echo "SDK target: $SDK_TARGET"
           echo "EPOCROOT=$EPOCROOT"
           echo "Perl executable: $(command -v perl)"
           type -a perl
-          ls -l "$PERL_SHIM_DIR/perl" "$EPOCROOT/epoc32/tools/perl" /usr/bin/perl
+          ls -l "$PERL_SHIM_DIR/perl" /usr/bin/perl
 
           cd "$GITHUB_WORKSPACE/native/group"
           bldmake bldfiles
