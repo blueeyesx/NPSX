@@ -44,3 +44,11 @@ Belum pernah dijalankan: instalasi senyap Qt SDK (`.github/ci/qtsdk-install.qs`)
 - ON: WSOLA (`src/wsola.h`) — suara direntangkan tanpa mengubah nada, sambungan dicari di titik gelombang yang mirip lalu di-crossfade. Murni integer, ±1% CPU.
 - OFF: resampler linear — tanpa celah, tetapi nada ikut turun sedikit saat emulasi melambat.
 - Batas peregangan 25% (`KMaxStretch`). Di bawah ±45 FPS emulator terlalu lambat untuk ditutup audio saja; gunakan frameskip/Dynarec.
+
+## Varian S60 3rd Edition FP1/FP2 (`CONFIG+=s60v3`)
+- Perangkat: E72, C5-00 (FP2), N86 (FP2), N95 8GB, N82 (FP1). UI Qt tetap sama; hanya input/orientasi/ukuran bawaan yang menyesuaikan.
+- Syarat: S60 3rd Ed FP2 SDK + **Qt 4.6.3** (Qt 4.7 tidak ada untuk S60 3rd) + Open C/C++. Pre-FP1 (N73, S60 3.0) tidak didukung Qt, jadi tidak bisa memakai frontend ini.
+- Core: `patches/symbian-s60v3.patch.txt` (platform `symbian_s60v3`: ARMv6, float soft). Workflow: `.github/workflows/build-s60v3.yml` (butuh variabel repo `S60V3_SDK_URL`).
+- Tampilan bawaan di varian ini: "1:1 (16-bit)" = 320x240 asli; tombol layar mati (tanpa layar sentuh). Keypad: 5=Silang, 6=Bulat, 4=Kotak, 8=Segitiga, 1/3=L1/R1, 7/9=L2/R2, *=Select, #/0=Start; C/Backspace, Menu, atau softkey = menu pause.
+- Menu > Video > **Orientasi**: Auto, Landscape, Portrait, Landscape Terbalik, Portrait Terbalik. Auto/Landscape/Portrait dikunci oleh platform; mode Terbalik diputar 180° lewat perangkat lunak (panah arah dan sentuhan ikut dibalik).
+- Belum diuji: tidak ada SDK/perangkat di sini. Risiko: tumpukan 1 MB (`EPOCSTACKSIZE`) mungkin ditolak S60v3; VFP dimatikan (soft-float); `RChunk::CreateLocalCode` untuk dynarec di model memori S60 3rd belum terbukti; kecepatan ARM11 332-434 MHz (N95/N82/N86) jauh di bawah E6 (680 MHz).
