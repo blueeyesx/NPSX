@@ -53,6 +53,9 @@ static quint32 npsxSample(const QImage& im) {
 // (tombol, FPS, menu - digambar di gambar raster biasa) diunggah sebagai tekstur dan digambar sebagai dua segi empat
 // oleh GPU. Paint engine OpenGL milik Qt TIDAK dipakai (crash di Symbian). Input dilempar balik ke EmuWidget.
 #ifdef NPSX_EGL
+// Display/konteks EGL dipakai bersama oleh semua GlSurface (tidak dibongkar saat permukaan dibuang) supaya pindah
+// mode GPU <-> CPU berkali-kali tidak membongkar/membuat ulang konteks (percobaan kedua sebelumnya macet).
+static EGLDisplay g_eglDpy = EGL_NO_DISPLAY; static EGLContext g_eglCtx = EGL_NO_CONTEXT; static EGLConfig g_eglCfg = 0;
 class GlSurface : public QWidget {
 #else
 class GlSurface : public QGLWidget {
@@ -60,7 +63,7 @@ class GlSurface : public QGLWidget {
 public:
     #ifdef NPSX_EGL
     GlSurface(EmuWidget* emu, const QGLFormat&) : QWidget(emu), m_emu(emu) {
-        m_dpy = EGL_NO_DISPLAY; m_surf = EGL_NO_SURFACE; m_ctx = EGL_NO_CONTEXT; m_cfg = 0; m_sw = m_sh = 0; m_glInit = false;
+        m_dpy = EGL_NO_DISPLAY; m_surf = EGL_NO_SURFACE; m_ctx = EGL_NO_CONTEXT; m_cfg = 0; m_sw = m_sh = 0; m_glInit = false; m_bound = false; m_bindFailed = false; m_swaps = 0;
         setAttribute(Qt::WA_NativeWindow); setAttribute(Qt::WA_PaintOnScreen); setAttribute(Qt::WA_NoSystemBackground);
         setAttribute(Qt::WA_OpaquePaintEvent);
 #else
@@ -95,10 +98,18 @@ public:
     bool isValid() const { return true; }
     QPaintEngine* paintEngine() const { return 0; }
     ~GlSurface() {
-        if (m_dpy != EGL_NO_DISPLAY) {
+        if (m_bindFailed) {   // keadaan EGL sudah rusak: jangan panggil API EGL lagi, dan paksa buat ulang konteks di lain waktu
+            g_eglDpy = EGL_NO_DISPLAY; g_eglCtx = EGL_NO_CONTEXT; g_eglCfg = 0;
+            return;
+        }
+        if (m_dpy != EGL_NO_DISPLAY && m_surf != EGL_NO_SURFACE) {
+            if (m_glInit && eglMakeCurrent(m_dpy, m_surf, m_surf, m_ctx)) {
+                if (m_texV) glDeleteTextures(1, &m_texV);
+                if (m_texU) glDeleteTextures(1, &m_texU);
+                if (m_prog) glDeleteProgram(m_prog);
+            }
             eglMakeCurrent(m_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-            if (m_surf != EGL_NO_SURFACE) eglDestroySurface(m_dpy, m_surf);
-            if (m_ctx != EGL_NO_CONTEXT) eglDestroyContext(m_dpy, m_ctx);
+            eglDestroySurface(m_dpy, m_surf);
         }
     }
 protected:
@@ -111,21 +122,28 @@ protected:
     // Buat konteks OpenGL ES 2.0 + permukaan jendela lewat EGL langsung (permukaan dibuat ulang bila ukuran berubah).
     bool ensureEgl() {
         if (m_dpy == EGL_NO_DISPLAY) {
-            m_dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-            EGLint maj = 0, mnr = 0;
-            if (m_dpy == EGL_NO_DISPLAY || !eglInitialize(m_dpy, &maj, &mnr)) { npsx_log("EGL: display/initialize gagal err=0x%x", (unsigned)eglGetError()); m_dpy = EGL_NO_DISPLAY; return false; }
-            eglBindAPI(EGL_OPENGL_ES_API);
-            const EGLint ca[] = { EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
-                                  EGL_RED_SIZE, 5, EGL_GREEN_SIZE, 6, EGL_BLUE_SIZE, 5, EGL_NONE };
-            EGLint n = 0;
-            if (!eglChooseConfig(m_dpy, ca, &m_cfg, 1, &n) || n < 1) { npsx_log("EGL: config ES2 tidak ada err=0x%x n=%d", (unsigned)eglGetError(), (int)n); return false; }
-            const EGLint xa[] = { EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE };
-            m_ctx = eglCreateContext(m_dpy, m_cfg, EGL_NO_CONTEXT, xa);
-            if (m_ctx == EGL_NO_CONTEXT) { npsx_log("EGL: eglCreateContext gagal err=0x%x", (unsigned)eglGetError()); return false; }
-            npsx_log("EGL: display %d.%d, konteks ES2 dibuat", (int)maj, (int)mnr);
+            if (g_eglCtx != EGL_NO_CONTEXT) {
+                m_dpy = g_eglDpy; m_cfg = g_eglCfg; m_ctx = g_eglCtx;
+                npsx_log("EGL: memakai konteks yang sudah ada");
+            } else {
+                m_dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+                EGLint maj = 0, mnr = 0;
+                if (m_dpy == EGL_NO_DISPLAY || !eglInitialize(m_dpy, &maj, &mnr)) { npsx_log("EGL: display/initialize gagal err=0x%x", (unsigned)eglGetError()); m_dpy = EGL_NO_DISPLAY; return false; }
+                eglBindAPI(EGL_OPENGL_ES_API);
+                const EGLint ca[] = { EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+                                      EGL_RED_SIZE, 5, EGL_GREEN_SIZE, 6, EGL_BLUE_SIZE, 5, EGL_NONE };
+                EGLint n = 0;
+                if (!eglChooseConfig(m_dpy, ca, &m_cfg, 1, &n) || n < 1) { npsx_log("EGL: config ES2 tidak ada err=0x%x n=%d", (unsigned)eglGetError(), (int)n); return false; }
+                const EGLint xa[] = { EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE };
+                m_ctx = eglCreateContext(m_dpy, m_cfg, EGL_NO_CONTEXT, xa);
+                if (m_ctx == EGL_NO_CONTEXT) { npsx_log("EGL: eglCreateContext gagal err=0x%x", (unsigned)eglGetError()); return false; }
+                g_eglDpy = m_dpy; g_eglCfg = m_cfg; g_eglCtx = m_ctx;
+                npsx_log("EGL: display %d.%d, konteks ES2 dibuat", (int)maj, (int)mnr);
+            }
         }
         if (m_surf == EGL_NO_SURFACE || m_sw != width() || m_sh != height()) {
             eglMakeCurrent(m_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+            m_bound = false;
             if (m_surf != EGL_NO_SURFACE) { eglDestroySurface(m_dpy, m_surf); m_surf = EGL_NO_SURFACE; }
 #ifdef SYMBIAN_BUILD
             CCoeControl* ctl = reinterpret_cast<CCoeControl*>(winId());
@@ -136,8 +154,21 @@ protected:
             m_sw = width(); m_sh = height();
             npsx_log("EGL: permukaan jendela %dx%d dibuat", m_sw, m_sh);
         }
-        if (eglGetCurrentContext() != m_ctx || eglGetCurrentSurface(EGL_DRAW) != m_surf) {
-            if (!eglMakeCurrent(m_dpy, m_surf, m_surf, m_ctx)) { npsx_log("EGL: eglMakeCurrent gagal err=0x%x", (unsigned)eglGetError()); return false; }
+        // Hanya ikat bila belum terikat atau konteks berganti. (Versi sebelumnya membandingkan permukaan aktif tiap frame
+        // dan eglMakeCurrent gagal 0x3001 di frame ke-3 pada driver Broadcom.)
+        if (!m_bound || eglGetCurrentContext() != m_ctx) {
+            bool ok = eglMakeCurrent(m_dpy, m_surf, m_surf, m_ctx) != EGL_FALSE;
+            if (!ok) {
+                const EGLint e = eglGetError();
+                npsx_log("EGL: eglMakeCurrent gagal err=0x%x (bound=%d cur=%d)", (unsigned)e, (int)m_bound, (int)(eglGetCurrentContext() == m_ctx));
+                if (e == EGL_NOT_INITIALIZED) {   // coba inisialisasi ulang display lalu ikat lagi
+                    EGLint a = 0, b = 0; eglInitialize(m_dpy, &a, &b); eglBindAPI(EGL_OPENGL_ES_API);
+                    ok = eglMakeCurrent(m_dpy, m_surf, m_surf, m_ctx) != EGL_FALSE;
+                    npsx_log("EGL: ikat ulang setelah eglInitialize: %s err=0x%x", ok ? "ok" : "gagal", (unsigned)eglGetError());
+                }
+            }
+            if (!ok) { m_bindFailed = true; return false; }
+            m_bound = true;
         }
         if (!m_glInit) { m_glInit = true; initializeGL(); }
         return true;
@@ -146,7 +177,12 @@ protected:
         if (m_failSent) return;
         if (!ensureEgl()) { fail(); return; }
         paintGL();
-        if (m_ok) eglSwapBuffers(m_dpy, m_surf);
+        if (m_ok) {
+            const EGLBoolean sw = eglSwapBuffers(m_dpy, m_surf);
+            if (m_swaps < 3 || !sw) npsx_log("EGL: swap #%d %s err=0x%x", m_swaps + 1, sw ? "ok" : "GAGAL", (unsigned)eglGetError());
+            ++m_swaps;
+            if (!sw) { m_bindFailed = true; fail(); }
+        }
     }
     void resizeEvent(QResizeEvent*) { update(); }
 #endif
@@ -311,7 +347,7 @@ protected:
 private:
     EmuWidget* m_emu;
 #ifdef NPSX_EGL
-    EGLDisplay m_dpy; EGLSurface m_surf; EGLContext m_ctx; EGLConfig m_cfg; int m_sw, m_sh; bool m_glInit;
+    EGLDisplay m_dpy; EGLSurface m_surf; EGLContext m_ctx; EGLConfig m_cfg; int m_sw, m_sh; bool m_glInit, m_bound, m_bindFailed; int m_swaps;
 #endif
 #ifdef NPSX_GLRAW
     GLuint m_prog, m_texV, m_texU; GLint m_uTex, m_uSwap, m_uOpq; bool m_ok, m_failSent;
