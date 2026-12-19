@@ -71,17 +71,28 @@ jobs:
             exit 1
           fi
 
-          # The legacy Symbian build scripts must use Ubuntu's system Perl.
-          export PATH="/usr/bin:/bin:$PATH"
+          # Force every legacy "perl" recipe to resolve to the host Perl.
+          # GnuPoc/abld can prepend EPOCROOT tools to PATH inside recursive make.
+          PERL_SHIM_DIR="$RUNNER_TEMP/npsx-perl-shim"
+          mkdir -p "$PERL_SHIM_DIR"
+          printf '#!/bin/sh\nexec /usr/bin/perl "$@"\n' > "$PERL_SHIM_DIR/perl"
+          chmod 755 "$PERL_SHIM_DIR/perl"
+          if [ -d "$EPOCROOT/epoc32/tools" ]; then
+            printf '#!/bin/sh\nexec /usr/bin/perl "$@"\n' > "$EPOCROOT/epoc32/tools/perl"
+            chmod 755 "$EPOCROOT/epoc32/tools/perl"
+          fi
+          export PATH="$PERL_SHIM_DIR:$EPOCROOT/epoc32/tools:/usr/bin:/bin:$PATH"
+
           echo "SDK target: $SDK_TARGET"
           echo "EPOCROOT=$EPOCROOT"
           echo "Perl executable: $(command -v perl)"
-          ls -l "$(command -v perl)"
+          type -a perl
+          ls -l "$PERL_SHIM_DIR/perl" "$EPOCROOT/epoc32/tools/perl" /usr/bin/perl
+
           cd "$GITHUB_WORKSPACE/native/group"
           bldmake bldfiles
 
-          # GnuPoc-generated makefiles call `perl` through a legacy recipe.
-          # Pin that recipe to Ubuntu Perl so a stale toolchain PATH entry cannot shadow it.
+          # Pin the top-level GCCE makefile's makmake invocation as well.
           find "$EPOCROOT/epoc32/build" -type f -name "gcce.make" -print -exec \
             sed -i "s|perl -S makmake.pl|/usr/bin/perl -S makmake.pl|g" {} \;
           grep -R -n "makmake.pl" "$EPOCROOT/epoc32/build" || true
