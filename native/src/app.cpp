@@ -3,7 +3,7 @@
 
 TUid CNpsxApplication::AppDllUid() const
     {
-    return TUid::Uid(0xE6A7C921);
+    return TUid::Uid(0xE6A7C922);
     }
 
 CApaDocument* CNpsxApplication::CreateDocumentL()
