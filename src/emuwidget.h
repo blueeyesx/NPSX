@@ -34,7 +34,7 @@ signals: void exited();      // kembali ke daftar game
 protected:
     void paintEvent(QPaintEvent*); void keyPressEvent(QKeyEvent*); void keyReleaseEvent(QKeyEvent*);
     bool event(QEvent*);
-private slots: void frame(); void navTick(); void glGuardOff();
+private slots: void frame(); void navTick(); void glGuardOff(); void glFailed();
 private:
     struct Btn { QRect r; unsigned id; const char* label; int grp; int kind; int sym; };
     struct Item { QRect r; int id; };

@@ -51,7 +51,7 @@ class GlSurface : public QGLWidget {
 public:
     GlSurface(EmuWidget* emu, const QGLFormat& fmt) : QGLWidget(fmt, emu), m_emu(emu) {
 #ifdef NPSX_GLRAW
-        m_prog = 0; m_texV = 0; m_texU = 0; m_uTex = m_uSwap = m_uOpq = 0;
+        m_prog = 0; m_texV = 0; m_texU = 0; m_uTex = m_uSwap = m_uOpq = 0; m_ok = false; m_failSent = false;
         m_vw = m_vh = m_vfmt = 0; m_uw = m_uh = m_ufmt = 0; m_sig = 0; m_n = 0;
 #endif
         setAttribute(Qt::WA_AcceptTouchEvents);
@@ -74,11 +74,21 @@ protected:
         glShaderSource(sh, 1, &src, 0);
         glCompileShader(sh);
         GLint ok = 0; glGetShaderiv(sh, GL_COMPILE_STATUS, &ok);
-        if (!ok) { char buf[256]; GLsizei n = 0; glGetShaderInfoLog(sh, 255, &n, buf); buf[n] = 0; npsx_log("GL shader gagal: %s", buf); }
+        if (!ok) { char buf[256]; GLsizei n = 0; buf[0] = 0; glGetShaderInfoLog(sh, 255, &n, buf); buf[n > 0 && n < 256 ? n : 0] = 0; npsx_log("GL shader gagal (id=%u): %s", (unsigned)sh, buf); }
         return sh;
     }
     void initializeGL() {
         npsx_log("GL raw: initializeGL");
+        {   // diagnosis konteks: apakah konteks Qt benar-benar OpenGL ES 2.0 dan sedang aktif?
+            const QGLContext* cx = context();
+            const QGLFormat::OpenGLVersionFlags vf = QGLFormat::openGLVersionFlags();
+            npsx_log("GL ctx: valid=%d current=%d verFlags=0x%x ES2=%d ES1.1=%d ES1.0=%d", cx ? (int)cx->isValid() : -1,
+                     (int)(QGLContext::currentContext() == cx), (unsigned)vf,
+                     (int)!!(vf & QGLFormat::OpenGL_ES_Version_2_0), (int)!!(vf & QGLFormat::OpenGL_ES_Common_Version_1_1),
+                     (int)!!(vf & QGLFormat::OpenGL_ES_CommonLite_Version_1_1));
+            const char* ver = (const char*)glGetString(GL_VERSION);
+            npsx_log("GL ctx: GL_VERSION=%s", ver ? ver : "(null)");
+        }
         const char* vs = "attribute vec2 a_pos; attribute vec2 a_uv; varying vec2 v_uv;\n"
                          "void main() { gl_Position = vec4(a_pos, 0.0, 1.0); v_uv = a_uv; }\n";
         const char* fs = "precision mediump float; varying vec2 v_uv; uniform sampler2D u_tex; uniform float u_swap; uniform float u_opq;\n"
@@ -93,7 +103,9 @@ protected:
         m_uTex = glGetUniformLocation(m_prog, "u_tex"); m_uSwap = glGetUniformLocation(m_prog, "u_swap"); m_uOpq = glGetUniformLocation(m_prog, "u_opq");
         glGenTextures(1, &m_texV); glGenTextures(1, &m_texU);
         glDisable(GL_DEPTH_TEST);
-        npsx_log("GL raw: shader ok=%d vendor=%s renderer=%s", (int)ok, (const char*)glGetString(GL_VENDOR), (const char*)glGetString(GL_RENDERER));
+        const char* gv = (const char*)glGetString(GL_VENDOR); const char* gr = (const char*)glGetString(GL_RENDERER);
+        npsx_log("GL raw: shader ok=%d vendor=%s renderer=%s", (int)ok, gv ? gv : "(null)", gr ? gr : "(null)");
+        m_ok = ok && gv != 0 && m_uTex >= 0 && m_uSwap >= 0 && m_uOpq >= 0;   // GL tidak berfungsi -> jangan tinggalkan layar hitam
     }
     void resizeGL(int w, int h) { glViewport(0, 0, w, h); }
     // unggah gambar ke tekstur (alokasi ulang hanya bila ukuran/format berubah) + atur filter
@@ -121,6 +133,14 @@ protected:
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     }
     void paintGL() {
+        if (!m_ok) {   // OpenGL ES 2.0 langsung tidak berfungsi di perangkat ini: kembali ke mode CPU (layar + tombol sentuh tampil lagi)
+            if (!m_failSent) {
+                m_failSent = true;
+                npsx_log("GL raw: tidak berfungsi, kembali ke mode CPU");
+                QMetaObject::invokeMethod(m_emu, "glFailed", Qt::QueuedConnection);
+            }
+            return;
+        }
         const bool lg = (m_n < 3); ++m_n; const bool dg = lg || (m_n == 120);
         if (lg) npsx_log("GL raw #%d: mulai %dx%d", m_n, width(), height());
         glViewport(0, 0, width(), height());
@@ -203,7 +223,7 @@ protected:
 private:
     EmuWidget* m_emu;
 #ifdef NPSX_GLRAW
-    GLuint m_prog, m_texV, m_texU; GLint m_uTex, m_uSwap, m_uOpq;
+    GLuint m_prog, m_texV, m_texU; GLint m_uTex, m_uSwap, m_uOpq; bool m_ok, m_failSent;
     int m_vw, m_vh, m_vfmt, m_uw, m_uh, m_ufmt; quint32 m_sig; int m_n; QImage m_ov;
 #endif
 };
@@ -1198,6 +1218,15 @@ void EmuWidget::glGuardOff() {
     m_gpuGuard = false;
     QSettings s("NRetro", "NPSX"); s.remove("gpuguard"); s.sync();
     npsx_log("GPU: gambar pertama aman, penanda crash dihapus");
+}
+
+void EmuWidget::glFailed() {
+    m_gpuGuard = false;
+    { QSettings st("NRetro", "NPSX"); st.remove("gpuguard"); st.sync(); }
+    m_view = 0; m_gpuErr = "GL tidak berfungsi";
+    saveSettings();
+    applySettings();                  // syncGl() membuang permukaan GL; EmuWidget digambar lagi oleh CPU
+    update();
 }
 
 void EmuWidget::refresh() {
