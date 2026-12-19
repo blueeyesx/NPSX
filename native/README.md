@@ -37,9 +37,10 @@ does not include the initial S60 3rd Edition (Pre-FP1 / S60 3.0) SDK.
 - Native S60v3 uses application UID3 `0xE6A7C922`; the separate Nokia E6 Qt target keeps
   `0xE6A7C921`, so the two application identities do not collide.
 - SIS packaging is still pending: this RetroSym setup deliberately skips `makesis`
-  (its legacy build needs OpenSSL 1.0), and the scaffold does not yet contain the Avkon
-  application registration resources/AIF needed for a normal launcher entry. Do not
-  distribute the EXE as if it were an installable SIS.
+  (its legacy build needs OpenSSL 1.0). The Avkon registration resources and launcher
+  caption are now present, but a custom AIF/MBM icon and a working SIS creation/signing
+  step are not yet included. The resources have not yet been validated by a successful
+  SDK build; do not distribute the EXE as if it were an installable SIS.
 - Pre-FP1 requires a separate matching SDK/toolchain and device validation; FP1/FP2
   builds do not prove Pre-FP1 compatibility.
 
