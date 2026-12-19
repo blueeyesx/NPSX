@@ -63,7 +63,7 @@ class GlSurface : public QGLWidget {
 public:
     #ifdef NPSX_EGL
     GlSurface(EmuWidget* emu, const QGLFormat&) : QWidget(emu), m_emu(emu) {
-        m_dpy = EGL_NO_DISPLAY; m_surf = EGL_NO_SURFACE; m_ctx = EGL_NO_CONTEXT; m_cfg = 0; m_sw = m_sh = 0; m_glInit = false; m_bound = false; m_bindFailed = false; m_swaps = 0;
+        m_dpy = EGL_NO_DISPLAY; m_surf = EGL_NO_SURFACE; m_ctx = EGL_NO_CONTEXT; m_cfg = 0; m_sw = m_sh = 0; m_glInit = false; m_bound = false; m_bindFailed = false; m_swaps = 0; m_rebuilds = 0; m_good = 0; m_retry = false;
         setAttribute(Qt::WA_NativeWindow); setAttribute(Qt::WA_PaintOnScreen); setAttribute(Qt::WA_NoSystemBackground);
         setAttribute(Qt::WA_OpaquePaintEvent);
 #else
@@ -102,7 +102,12 @@ public:
             g_eglDpy = EGL_NO_DISPLAY; g_eglCtx = EGL_NO_CONTEXT; g_eglCfg = 0;
             return;
         }
-        if (m_dpy != EGL_NO_DISPLAY && m_surf != EGL_NO_SURFACE) {
+        if (m_dpy != EGL_NO_DISPLAY && m_surf != EGL_NO_SURFACE && m_ctx != EGL_NO_CONTEXT) {
+            EGLint cid = 0;
+            if (!eglQueryContext(m_dpy, m_ctx, EGL_CONFIG_ID, &cid)) {   // display/konteks sudah mati: jangan panggil EGL lagi (bisa crash)
+                g_eglDpy = EGL_NO_DISPLAY; g_eglCtx = EGL_NO_CONTEXT; g_eglCfg = 0;
+                return;
+            }
             if (m_glInit && eglMakeCurrent(m_dpy, m_surf, m_surf, m_ctx)) {
                 if (m_texV) glDeleteTextures(1, &m_texV);
                 if (m_texU) glDeleteTextures(1, &m_texU);
@@ -120,6 +125,22 @@ protected:
         QMetaObject::invokeMethod(m_emu, "glFailed", Qt::QueuedConnection);
     }
     // Buat konteks OpenGL ES 2.0 + permukaan jendela lewat EGL langsung (permukaan dibuat ulang bila ukuran berubah).
+    // Lupakan semua handle EGL/GL (display mati -> semua handle turunannya ikut tidak valid; jangan dipanggil lagi).
+    void dropEgl() {
+        m_dpy = EGL_NO_DISPLAY; m_surf = EGL_NO_SURFACE; m_ctx = EGL_NO_CONTEXT; m_cfg = 0; m_sw = m_sh = 0;
+        m_glInit = false; m_bound = false; m_ok = false;
+        m_prog = m_texV = m_texU = 0; m_vw = m_vh = m_vfmt = 0; m_uw = m_uh = m_ufmt = 0; m_sig = 0;
+        g_eglDpy = EGL_NO_DISPLAY; g_eglCtx = EGL_NO_CONTEXT; g_eglCfg = 0;
+    }
+    // EGL hilang di tengah jalan (driver Broadcom/Symbian bisa mematikan display): bangun ulang dari nol, sampai 4x berturut-turut.
+    bool recoverEgl(const char* why, EGLint err) {
+        ++m_rebuilds;
+        npsx_log("EGL: hilang (%s err=0x%x) setelah %d frame baik, bangun ulang #%d", why, (unsigned)err, m_good, m_rebuilds);
+        m_good = 0;
+        dropEgl();
+        if (m_rebuilds > 4) { m_bindFailed = true; return false; }
+        return true;
+    }
     bool ensureEgl() {
         if (m_dpy == EGL_NO_DISPLAY) {
             if (g_eglCtx != EGL_NO_CONTEXT) {
@@ -161,13 +182,11 @@ protected:
             if (!ok) {
                 const EGLint e = eglGetError();
                 npsx_log("EGL: eglMakeCurrent gagal err=0x%x (bound=%d cur=%d)", (unsigned)e, (int)m_bound, (int)(eglGetCurrentContext() == m_ctx));
-                if (e == EGL_NOT_INITIALIZED) {   // coba inisialisasi ulang display lalu ikat lagi
-                    EGLint a = 0, b = 0; eglInitialize(m_dpy, &a, &b); eglBindAPI(EGL_OPENGL_ES_API);
-                    ok = eglMakeCurrent(m_dpy, m_surf, m_surf, m_ctx) != EGL_FALSE;
-                    npsx_log("EGL: ikat ulang setelah eglInitialize: %s err=0x%x", ok ? "ok" : "gagal", (unsigned)eglGetError());
-                }
+                // Konteks/permukaan lama tidak bisa diselamatkan: bangun ulang semuanya lalu coba lagi di frame berikutnya.
+                if (!recoverEgl("makecurrent", e)) return false;
+                m_retry = true; QTimer::singleShot(30, this, SLOT(update()));
+                return false;   // m_retry = bukan kegagalan permanen (lihat paintEvent)
             }
-            if (!ok) { m_bindFailed = true; return false; }
             m_bound = true;
         }
         if (!m_glInit) { m_glInit = true; initializeGL(); }
@@ -175,13 +194,18 @@ protected:
     }
     void paintEvent(QPaintEvent*) {
         if (m_failSent) return;
-        if (!ensureEgl()) { fail(); return; }
+        if (!ensureEgl()) { if (m_retry) m_retry = false; else fail(); return; }   // sedang membangun ulang: tunggu repaint berikutnya
         paintGL();
         if (m_ok) {
             const EGLBoolean sw = eglSwapBuffers(m_dpy, m_surf);
-            if (m_swaps < 3 || !sw) npsx_log("EGL: swap #%d %s err=0x%x", m_swaps + 1, sw ? "ok" : "GAGAL", (unsigned)eglGetError());
+            const EGLint se = sw ? EGL_SUCCESS : eglGetError();
+            if (m_swaps < 3 || !sw) npsx_log("EGL: swap #%d %s err=0x%x", m_swaps + 1, sw ? "ok" : "GAGAL", (unsigned)se);
             ++m_swaps;
-            if (!sw) { m_bindFailed = true; fail(); }
+            if (!sw) {
+                if (!recoverEgl("swap", se)) fail(); else QTimer::singleShot(30, this, SLOT(update()));
+            } else if (++m_good == 300) {
+                m_rebuilds = 0;   // stabil: hitungan pembangunan ulang dimulai dari awal
+            }
         }
     }
     void resizeEvent(QResizeEvent*) { update(); }
@@ -347,7 +371,7 @@ protected:
 private:
     EmuWidget* m_emu;
 #ifdef NPSX_EGL
-    EGLDisplay m_dpy; EGLSurface m_surf; EGLContext m_ctx; EGLConfig m_cfg; int m_sw, m_sh; bool m_glInit, m_bound, m_bindFailed; int m_swaps;
+    EGLDisplay m_dpy; EGLSurface m_surf; EGLContext m_ctx; EGLConfig m_cfg; int m_sw, m_sh; bool m_glInit, m_bound, m_bindFailed; int m_swaps, m_rebuilds, m_good; bool m_retry;
 #endif
 #ifdef NPSX_GLRAW
     GLuint m_prog, m_texV, m_texU; GLint m_uTex, m_uSwap, m_uOpq; bool m_ok, m_failSent;
