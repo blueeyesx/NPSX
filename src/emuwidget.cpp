@@ -14,8 +14,41 @@
 #include <w32std.h>
 #endif
 #include <QStringList>
+#ifdef NPSX_GL
+#include <QGLWidget>
+#include <QGLFormat>
+#include <QPaintEngine>
+#endif
 
 extern "C" void npsx_audio_set_stretch(int on);   // symbian_audio.cpp
+void npsx_log(const char* fmt, ...);   // core.cpp
+
+#ifdef NPSX_GL
+// Permukaan OpenGL ES di atas EmuWidget. Semua gambar (video, tombol, menu) tetap digambar oleh
+// EmuWidget::paintScene lewat QPainter; di sini QPainter memakai paint engine OpenGL, sehingga
+// video menjadi tekstur dan tombol/menu digambar oleh GPU. Input dilempar balik ke EmuWidget.
+class GlSurface : public QGLWidget {
+public:
+    GlSurface(EmuWidget* emu, const QGLFormat& fmt) : QGLWidget(fmt, emu), m_emu(emu) {
+        setAttribute(Qt::WA_AcceptTouchEvents);
+        setAutoFillBackground(false);
+        setFocusPolicy(Qt::NoFocus);
+    }
+protected:
+    void paintEvent(QPaintEvent*) { m_emu->glPaint(this); }
+    bool event(QEvent* e) {
+        switch (e->type()) {
+        case QEvent::MouseButtonPress: case QEvent::MouseMove: case QEvent::MouseButtonRelease:
+        case QEvent::TouchBegin: case QEvent::TouchUpdate: case QEvent::TouchEnd:
+            return m_emu->event(e);                 // permukaan ini menutupi seluruh EmuWidget (koordinat sama)
+        default: break;
+        }
+        return QGLWidget::event(e);
+    }
+private:
+    EmuWidget* m_emu;
+};
+#endif
 
 // id item menu
 enum {
@@ -25,7 +58,7 @@ enum {
     MI_KEYS, MI_PADMENU,                                                                  // halaman 3: Atur tombol
     MI_KEYRESET,                                                                          // halaman 4: Atur tombol fisik
     MI_PADON, MI_PADSIZE, MI_PADOP, MI_MACRO1, MI_MACRO2, MI_PADEDIT, MI_PADRESET,                              // halaman 5: Atur tombol layar
-    MI_CPU = 90, MI_NOBLEND, MI_SINTERP, MI_LOG,                                                  // menu & halaman 6: CPU
+    MI_CPU = 90, MI_NOBLEND, MI_SINTERP, MI_LOG, MI_GLF,                                                  // menu & halaman 6: CPU
     MI_KEY0 = 100                                                                         // 100..113 = aksi tombol
 };
 
@@ -115,7 +148,6 @@ static QString keyName(int k) {
     return s;
 }
 
-void npsx_log(const char* fmt, ...);   // core.cpp
 EmuWidget* EmuWidget::s_inst = 0;
 
 // Catat kejadian sentuh ke npsx.log hanya bila "bentuknya" berubah (jumlah jari/status), maks 400 baris.
@@ -154,6 +186,7 @@ EmuWidget::EmuWidget(QWidget* p) : QWidget(p), m_next(0), m_showPad(true), m_men
     m_editing(false), m_dragGrp(-1), m_lastFc(0), m_navKey(0) {
     m_fpsRun = m_fpsDraw = 0; m_fpsT = 0;
     m_keyMask = 0; m_touchMask = 0; m_showLog = false;
+    m_gpu = false; m_glBilinear = true; m_gpuGuard = false; m_gl = 0;
     m_macroFn[0] = RETRO_DEVICE_ID_JOYPAD_A; m_macroFn[1] = -1;
     m_macroOn[0] = m_macroOn[1] = m_macroHeld[0] = m_macroHeld[1] = false;
     m_nativeSeen = false; m_nativeLog = 0; s_inst = this;
@@ -173,6 +206,7 @@ void EmuWidget::loadSettings() {
     m_blend    = s.value("blend", false).toBool();
     m_showFps  = s.value("showfps", false).toBool();
     m_showLog  = s.value("showlog", false).toBool();
+    m_glBilinear = s.value("glfilter", true).toBool();   // Filter GPU OpenGL ES: None / Bilinear
     m_fastGpu  = s.value("fastgpu", true).toBool();      // renderer GPU Unai cepat aktif secara default
     m_bootlogo = s.value("bootlogo", true).toBool();
     m_stretch  = s.value("tstretch", true).toBool();     // Time-stretch audio (nada tetap saat emulasi melambat)
@@ -210,7 +244,12 @@ void EmuWidget::loadSettings() {
     if (m_skip < 0 || m_skip > 4) m_skip = 0;
     if (m_autoSkip && m_skip == 0) m_skip = 1;
     if (m_slot < 1 || m_slot > 5) m_slot = 1;
-    if (m_view < 0 || m_view > 4) m_view = 0;
+    if (m_view < 0 || m_view > 5) m_view = 0;
+    if (s.value("gpuguard", false).toBool()) {           // sesi sebelumnya berhenti saat OpenGL ES dinyalakan: kembali ke mode CPU
+        if (m_view == 5) m_view = 0;
+        m_gpuErr = "crash terdeteksi";
+        s.setValue("view3", m_view); s.remove("gpuguard"); s.sync();
+    }
     if (m_filter < 0 || m_filter >= FLT_COUNT) m_filter = 0;
     if (m_vol < 0) m_vol = 0;
     if (m_vol > 400) m_vol = 400;
@@ -223,7 +262,7 @@ void EmuWidget::loadSettings() {
 
 void EmuWidget::saveSettings() {
     QSettings s("NRetro", "NPSX");
-    s.setValue("light", m_light); s.setValue("blend", m_blend); s.setValue("fastgpu", m_fastGpu); s.setValue("showfps", m_showFps); s.setValue("showlog", m_showLog);
+    s.setValue("light", m_light); s.setValue("blend", m_blend); s.setValue("fastgpu", m_fastGpu); s.setValue("showfps", m_showFps); s.setValue("showlog", m_showLog); s.setValue("glfilter", m_glBilinear);
     s.setValue("bootlogo", m_bootlogo); s.setValue("tstretch", m_stretch); s.setValue("askip", m_autoSkip); s.setValue("skip2", m_skip); s.setValue("noblend3", m_noBlend); s.setValue("ssimple", m_simpleSnd); s.setValue("cpuclk", Core::get().cpuClock()); s.setValue("drc2", Core::get().dynarec());
     s.setValue("pad", m_showPad); s.setValue("slot", m_slot); s.setValue("view3", m_view);
     s.setValue("mfn0", m_macroFn[0]); s.setValue("mfn1", m_macroFn[1]);
@@ -237,11 +276,13 @@ void EmuWidget::saveSettings() {
 
 void EmuWidget::applySettings() {
     Core& c = Core::get();
+    syncGl();                                       // mode OpenGL ES gagal dibuat -> kembali ke mode CPU
+    const bool gpu = (m_view == 5) && m_gl != 0;
     c.setVolume(m_vol);
     npsx_audio_set_stretch(m_stretch ? 1 : 0);
     c.setCpuClock(c.cpuClock());
-    c.setRgb16(m_view <= 1 || m_view == 3);
-    c.setNative(m_view >= 3);
+    c.setRgb16(m_view <= 1 || m_view == 3 || m_view == 5);
+    c.setNative(m_view >= 3 || gpu);                // GPU: core cukup memberi frame asli (320x240), GPU yang memperbesar
     c.setBilinear(m_view == 2);
     c.setFull32(false);   // jalur 640x480 32-bit buatan sendiri terbukti lebih lambat dari Qt di E6                        // 4:3: hindari konversi ulang oleh Qt
     c.setBoot16(m_noBlend);                         // khusus BIOS: 16-bit walau tampilan 32-bit
@@ -344,6 +385,9 @@ void EmuWidget::stop() {
     m_menuOpen = false; m_editing = false;
     m_macroOn[0] = m_macroOn[1] = false;
     releaseAll();
+#ifdef NPSX_GL
+    if (m_gl) { m_gl->hide(); m_gl->deleteLater(); m_gl = 0; }   // lepas memori GPU saat kembali ke daftar game
+#endif
     Core::get().unload();
 }
 
@@ -399,7 +443,7 @@ void EmuWidget::frame() {              // pacing dengan catch-up agar kompensasi
         now = (qint64)m_clock.elapsed() * 1000;
     }
     quint32 fc = Core::get().frameCount();                   // gambar ulang hanya jika ada frame baru
-    if (fc != m_lastFc) { m_lastFc = fc; ++m_fpsDraw; update(); }
+    if (fc != m_lastFc) { m_lastFc = fc; ++m_fpsDraw; refresh(); }
     if (m_showFps) {                                         // perbarui angka FPS tiap ~1 detik
         qint64 ms = now / 1000;
         if (m_fpsT == 0) { m_fpsT = ms; m_fpsRun = m_fpsDraw = 0; }
@@ -408,7 +452,7 @@ void EmuWidget::frame() {              // pacing dengan catch-up agar kompensasi
             int run = (int)(m_fpsRun / sec + 0.5), drw = (int)(m_fpsDraw / sec + 0.5);
             m_fpsT = ms; m_fpsRun = m_fpsDraw = 0;
             QString t = QString("FPS %1  (gambar %2)").arg(run).arg(drw);
-            if (t != m_fpsText) { m_fpsText = t; m_pmFps = QPixmap(); update(); }
+            if (t != m_fpsText) { m_fpsText = t; m_pmFps = QPixmap(); refresh(); }
         }
     }
     int wait = (int)((m_next - now) / 1000);
@@ -657,7 +701,7 @@ void EmuWidget::layoutMenu() {
     if (m_page == 0) {
         ids << MI_RESUME << MI_SAVE << MI_LOAD << MI_SLOT << MI_CPU << MI_VIDEO << MI_AUDIO << MI_CONTROLS << MI_EXIT;
     } else if (m_page == 6) {
-        ids << MI_DRC << MI_CLOCK << MI_NOBLEND << MI_SINTERP << MI_FASTGPU << MI_LOG << MI_BACK;
+        ids << MI_DRC << MI_CLOCK << MI_GLF << MI_NOBLEND << MI_SINTERP << MI_FASTGPU << MI_LOG << MI_BACK;
     } else if (m_page == 1) {
         ids << MI_VIEW << MI_FILTER << MI_ASKIP << MI_SKIP << MI_FPS << MI_BOOT << MI_LIGHT << MI_BLEND << MI_BACK;
     } else if (m_page == 2) {
@@ -702,6 +746,7 @@ QString EmuWidget::itemText(int id) const {
                              (QFile::exists(Core::get().statePath(m_slot)) ? "" : " - kosong");
     case MI_SLOT:     return QString("Slot state: ") + QString::number(m_slot);
     case MI_CPU:      return "CPU  >";
+    case MI_GLF:      return QString("Filter GPU OpenGL ES: ") + (m_glBilinear ? "Bilinear" : "None");
     case MI_NOBLEND:  return QString("Gambar 16-bit tanpa blending: ") + (m_noBlend ? "ON" : "OFF");
     case MI_LOG:      return QString("Tampilkan log: ") + (m_showLog ? "ON" : "OFF");
     case MI_SINTERP:  return QString("Interpolasi suara simple: ") + (m_simpleSnd ? "ON" : "OFF");
@@ -710,8 +755,8 @@ QString EmuWidget::itemText(int id) const {
     case MI_CONTROLS: return "Atur tombol  >";
     case MI_EXIT:     return "Keluar ke daftar game";
     case MI_VIEW: {
-        const char* v[5] = { "4:3 (32-bit)", "4:3 (16-bit) Native", "4:3 (32-bit) + Bilinear", "1:1 (16-bit)", "1:1 (32-bit)" };
-        return QString("Tampilan: ") + v[m_view]; }
+        const char* v[6] = { "4:3 (32-bit)", "4:3 (16-bit) Native", "4:3 (32-bit) + Bilinear", "1:1 (16-bit)", "1:1 (32-bit)", "OpenGL ES" };
+        return QString("Tampilan: ") + v[m_view] + ((m_view == 5 && !m_gpuErr.isEmpty()) ? " (" + m_gpuErr + ")" : QString()); }
     case MI_FILTER:   return QString("Filter: ") + fltName(m_filter);
     case MI_DRC:      return QString("Dynarec CPU: ") + (!Core::get().dynarecSupported() ? "tidak tersedia" : (Core::get().dynarec() ? "ON" : (Core::get().dynarecCrashed() ? "OFF (crash terdeteksi)" : "OFF")));
     case MI_CLOCK:    return QString("CPU Clock PSX: ") + QString::number(Core::get().cpuClock()) + "%";
@@ -762,13 +807,13 @@ void EmuWidget::closeMenu() {
     m_next = (qint64)m_clock.elapsed() * 1000;
     m_fpsT = 0;
     m_t.start(1);
-    update();
+    refresh();
 }
 
 void EmuWidget::goPage(int page, int sel) {
     m_page = page; m_sel = sel; m_waitAct = -1; m_msg.clear();
     layoutMenu();
-    update();
+    refresh();
 }
 
 void EmuWidget::backPage() {
@@ -784,7 +829,7 @@ void EmuWidget::togglePad() {
     m_showPad = !m_showPad;
     if (!m_showPad) releaseAll();
     saveSettings();
-    update();
+    refresh();
 }
 
 void EmuWidget::resetOffsets() {
@@ -795,20 +840,21 @@ void EmuWidget::resetOffsets() {
 void EmuWidget::activate(int id) {
     if (id >= MI_KEY0 && id < MI_KEY0 + NACT) {
         m_waitAct = id - MI_KEY0; m_msg.clear();
-        update(); return;
+        refresh(); return;
     }
     switch (id) {
     case MI_RESUME:   closeMenu(); return;
     case MI_SAVE:
         m_msg = Core::get().saveState(m_slot) ? QString("State disimpan di slot ") + QString::number(m_slot)
                                               : QString("Gagal menyimpan state");
-        update(); return;
+        refresh(); return;
     case MI_LOAD:
         if (Core::get().loadState(m_slot)) { closeMenu(); }
         else m_msg = QString("Slot ") + QString::number(m_slot) + " kosong / gagal dimuat";
-        update(); return;
+        refresh(); return;
     case MI_SLOT:     m_slot = m_slot % 5 + 1; m_msg.clear(); break;
     case MI_CPU:      goPage(6, 0); return;
+    case MI_GLF:      m_glBilinear = !m_glBilinear; break;
     case MI_NOBLEND:  m_noBlend = !m_noBlend; break;
     case MI_SINTERP:  m_simpleSnd = !m_simpleSnd; break;
     case MI_LOG:      m_showLog = !m_showLog; break;
@@ -821,12 +867,12 @@ void EmuWidget::activate(int id) {
     case MI_KEYRESET:
         defaultKeys(); saveKeys();
         m_msg = "Tombol dikembalikan ke default";
-        update(); return;
+        refresh(); return;
     case MI_PADEDIT:  beginEdit(); return;
     case MI_PADRESET:
         resetOffsets(); saveSettings();
         m_msg = "Posisi tombol layar direset";
-        update(); return;
+        refresh(); return;
     case MI_PADON:    m_showPad = !m_showPad; if (!m_showPad) { m_macroOn[0] = m_macroOn[1] = false; releaseAll(); } break;
     case MI_MACRO1:   stepMacro(0, 1); layoutButtons(); buildPadPixmaps(); break;
     case MI_MACRO2:   stepMacro(1, 1); layoutButtons(); buildPadPixmaps(); break;
@@ -835,7 +881,7 @@ void EmuWidget::activate(int id) {
     case MI_STRETCH:  m_stretch = !m_stretch; break;
     case MI_VOL:      m_vol = m_vol >= 400 ? 0 : stepVol(m_vol, 1); break;
     case MI_VOLP:     m_vol = m_vol < 10 ? 10 : m_vol < 25 ? 25 : m_vol < 50 ? 50 : 10; break;
-    case MI_VIEW:     m_view = (m_view + 1) % 5; break;
+    case MI_VIEW:     m_view = (m_view + 1) % 6; m_gpuErr.clear(); break;
     case MI_FILTER:   stepFilter(1); break;
     case MI_LIGHT:    m_light = !m_light; break;
     case MI_BLEND:    m_blend = !m_blend; break;
@@ -856,17 +902,17 @@ void EmuWidget::activate(int id) {
     }
     applySettings();
     saveSettings();
-    update();
+    refresh();
 }
 
 void EmuWidget::menuTap(const QPoint& pos) {
     if (m_hit.isValid() && m_hit.elapsed() < 250) return;
-    if (m_waitAct >= 0) { m_hit.start(); m_waitAct = -1; update(); return; }
+    if (m_waitAct >= 0) { m_hit.start(); m_waitAct = -1; refresh(); return; }
     for (int i = 0; i < m_items.size(); ++i) {
         if (m_items[i].r.contains(pos)) {
             m_hit.start(); m_sel = i;
             if (m_items[i].id == MI_FILTER && pos.x() < m_items[i].r.left() + m_items[i].r.width() / 3) {
-                stepFilter(-1); applySettings(); saveSettings(); update();     // ketuk kiri = filter sebelumnya
+                stepFilter(-1); applySettings(); saveSettings(); refresh();     // ketuk kiri = filter sebelumnya
                 return;
             }
             activate(m_items[i].id); return;
@@ -894,7 +940,7 @@ void EmuWidget::beginEdit() {
     releaseAll();
     layoutButtons();
     buildPadPixmaps();            // mode edit memakai opasitas 90%
-    update();
+    refresh();
 }
 
 void EmuWidget::endEdit() {
@@ -920,7 +966,7 @@ void EmuWidget::editPress(const QPoint& pos) {
     if (done || reset) {
         if (m_hit.isValid() && m_hit.elapsed() < 300) return;
         m_hit.start();
-        if (done) endEdit(); else { resetOffsets(); update(); }
+        if (done) endEdit(); else { resetOffsets(); refresh(); }
         return;
     }
     m_dragGrp = -1;
@@ -930,7 +976,7 @@ void EmuWidget::editPress(const QPoint& pos) {
             break;
         }
     }
-    update();
+    refresh();
 }
 
 void EmuWidget::editMove(const QPoint& pos) {
@@ -938,13 +984,13 @@ void EmuWidget::editMove(const QPoint& pos) {
     m_off[m_dragGrp] = m_dragOff0 + (pos - m_dragStart);
     layoutButtons();
     clampGroup(m_dragGrp);
-    update();
+    refresh();
 }
 
 void EmuWidget::editRelease() {
     if (m_dragGrp >= 0) saveSettings();
     m_dragGrp = -1;
-    update();
+    refresh();
 }
 
 void EmuWidget::stepFilter(int dir) {
@@ -976,13 +1022,76 @@ const QImage* EmuWidget::filtered(const QImage& f, const QSize& tsz, bool& smoot
 
 QRect EmuWidget::targetRect(const QImage& f) const {
     QSize sz = f.size();
-    if (m_view < 3 || sz.width() > width() || sz.height() > height())
+    if (m_view < 3 || m_view == 5 || sz.width() > width() || sz.height() > height())
         sz.scale(size(), Qt::KeepAspectRatio);              // penuh 4:3
     return QRect(QPoint((width() - sz.width()) / 2, (height() - sz.height()) / 2), sz);
 }
 
 void EmuWidget::paintEvent(QPaintEvent*) {
     QPainter p(this);
+    paintScene(p, false);
+}
+
+void EmuWidget::refresh() {
+#ifdef NPSX_GL
+    if (m_gl && m_gl->isVisible()) { m_gl->update(); return; }
+#endif
+    update();
+}
+
+void EmuWidget::glPaint(QPaintDevice* dev) {
+#ifdef NPSX_GL
+    QPainter p(dev);
+    static bool logged = false;
+    if (!logged && p.paintEngine()) {
+        logged = true;
+        npsx_log("GPU paint engine = %d (%s)", (int)p.paintEngine()->type(),
+                 p.paintEngine()->type() == QPaintEngine::OpenGL2 ? "OpenGL ES 2.0" : "OpenGL ES 1.x");
+    }
+    paintScene(p, true);
+    p.end();
+    if (m_gpuGuard) {                                  // gambar pertama sukses: lepas penanda crash
+        m_gpuGuard = false;
+        QSettings s("NRetro", "NPSX"); s.remove("gpuguard"); s.sync();
+    }
+#else
+    Q_UNUSED(dev);
+#endif
+}
+
+void EmuWidget::syncGl() {
+    m_gpu = (m_view == 5);
+#ifdef NPSX_GL
+    if (m_gpu) {
+        if (!m_gl) {
+            if (!QGLFormat::hasOpenGL()) { m_gpu = false; m_view = 0; m_gpuErr = "tidak tersedia"; return; }
+            { QSettings s("NRetro", "NPSX"); s.setValue("gpuguard", true); s.sync(); }   // penanda: hapus setelah gambar pertama
+            m_gpuGuard = true;
+            QGLFormat fmt = QGLFormat::defaultFormat();
+            fmt.setSampleBuffers(false);
+            GlSurface* g = new GlSurface(this, fmt);
+            if (!g->isValid()) {
+                delete g;
+                m_gpu = false; m_view = 0; m_gpuErr = "gagal dibuat"; m_gpuGuard = false;
+                QSettings s("NRetro", "NPSX"); s.remove("gpuguard"); s.sync();
+                npsx_log("GPU OpenGL ES: konteks tidak valid, kembali ke CPU");
+                return;
+            }
+            m_gl = g;
+            npsx_log("GPU OpenGL ES: permukaan dibuat");
+        }
+        m_gl->setGeometry(0, 0, width(), height());
+        m_gl->show(); m_gl->raise();
+        m_gl->update();
+    } else if (m_gl) {
+        m_gl->hide(); m_gl->deleteLater(); m_gl = 0;   // deleteLater: aman walau dipanggil dari event permukaan itu sendiri
+    }
+#else
+    if (m_gpu) { m_gpu = false; m_view = 0; m_gpuErr = "tidak ada di build ini"; }
+#endif
+}
+
+void EmuWidget::paintScene(QPainter& p, bool gl) {
     const QImage& f = Core::get().frame();
     if (f.isNull()) {
         p.fillRect(rect(), Qt::black);
@@ -998,7 +1107,11 @@ void EmuWidget::paintEvent(QPaintEvent*) {
         }
         bool smooth = false;
         const QImage* img = filtered(f, r.size(), smooth);
-        if (img->format() == QImage::Format_RGB16) {
+        if (gl) {   // GPU: gambar dikirim sebagai tekstur, GPU yang memperbesar (bilinear untuk mode Bilinear / filter halus)
+            p.setRenderHint(QPainter::SmoothPixmapTransform, smooth || m_glBilinear);
+            p.drawImage(r, *img);
+            p.setRenderHint(QPainter::SmoothPixmapTransform, false);
+        } else if (img->format() == QImage::Format_RGB16) {
             if (m_noBlend) p.setCompositionMode(QPainter::CompositionMode_Source);   // salin langsung
             p.drawImage(r, *img);
             p.setCompositionMode(QPainter::CompositionMode_SourceOver);
@@ -1119,6 +1232,10 @@ void EmuWidget::paintEvent(QPaintEvent*) {
                 int cid = (m_sel >= 0 && m_sel < m_items.size()) ? m_items[m_sel].id : -1;
                 note = (cid == MI_FILTER) ? "Kiri/kanan atau ketuk sisi kiri = sebelumnya. Berat: HQ, xBRZ, SAI"
                                           : "*berlaku saat game dimuat ulang";
+            }
+            else if (m_page == 6) {
+                int cid = (m_sel >= 0 && m_sel < m_items.size()) ? m_items[m_sel].id : -1;
+                if (cid == MI_GLF) note = "Berlaku di Video > Tampilan: OpenGL ES";
             }
             else if (m_page == 4) note = "Pilih aksi, lalu tekan tombol fisik";
             else if (m_page == 5) note = "Tombol layar: ketuk untuk mengubah";
@@ -1280,7 +1397,12 @@ bool EmuWidget::event(QEvent* e) {
         return true;
     }
     if (t == QEvent::Show) { window()->activateWindow(); setFocus(Qt::ActiveWindowFocusReason); }
-    if (t == QEvent::Resize) { layoutButtons(); buildPadPixmaps(); layoutMenu(); }
+    if (t == QEvent::Resize) {
+        layoutButtons(); buildPadPixmaps(); layoutMenu();
+#ifdef NPSX_GL
+        if (m_gl) m_gl->setGeometry(0, 0, width(), height());
+#endif
+    }
     return QWidget::event(e);
 }
 
@@ -1305,6 +1427,9 @@ void EmuWidget::navStep(int k) {
         } else if (id == MI_STRETCH) {          // kiri/kanan: ON <-> OFF
             m_stretch = !m_stretch;
             applySettings(); saveSettings();
+        } else if (id == MI_GLF) {
+            m_glBilinear = !m_glBilinear;
+            applySettings(); saveSettings();
         } else if (id == MI_CLOCK) {
             Core::get().setCpuClock(stepCpuClock(Core::get().cpuClock(), k == Qt::Key_Right ? 1 : -1));
             applySettings(); saveSettings();
@@ -1316,7 +1441,7 @@ void EmuWidget::navStep(int k) {
             applySettings(); saveSettings();
         }
     }
-    update();
+    refresh();
 }
 
 void EmuWidget::navTick() {
@@ -1351,7 +1476,7 @@ void EmuWidget::keyPressEvent(QKeyEvent* e) {
                 m_waitAct = -1;
                 m_msg = QString(ACTS[a].name) + " = " + keyName(k);
             }
-            update();
+            refresh();
             return;
         }
         if (k == Qt::Key_Up || k == Qt::Key_Down || k == Qt::Key_Left || k == Qt::Key_Right) {
@@ -1365,7 +1490,7 @@ void EmuWidget::keyPressEvent(QKeyEvent* e) {
         if (false) {}
         else if (k == Qt::Key_Return || k == Qt::Key_Enter || k == Qt::Key_Select) { if (id >= 0) activate(id); }
         else if (reserved) { if (m_page != 0) backPage(); else closeMenu(); }
-        update();
+        refresh();
         return;
     }
 

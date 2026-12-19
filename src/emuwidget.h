@@ -11,13 +11,17 @@
 #include <QPoint>
 #include <QRect>
 #include <QPainter>
+#include <QPaintDevice>
 
 // Kelompok tombol layar yang posisinya bisa digeser
 // Urutan angka dipertahankan agar posisi tersimpan lama tetap cocok (2=L1, 3=R1, 4=Select, 5=MENU, 6=PAD)
 enum { G_DPAD = 0, G_ACTION, G_L1, G_R1, G_SELECT, G_MENU, G_PAD, G_L2, G_START, G_R2, G_MACRO1, G_MACRO2, G_COUNT };
 
+class GlSurface;   // permukaan OpenGL ES (QGLWidget), hanya dibuat bila GPU = ON
+
 class EmuWidget : public QWidget {
     Q_OBJECT
+    friend class GlSurface;
 public:
     EmuWidget(QWidget* p = 0);
     // Multitouch asli Symbian: dipanggil dari QApplication::symbianEventFilter (main.cpp).
@@ -85,6 +89,12 @@ private:
     void activate(int id); void menuTap(const QPoint& pos);
     QString itemText(int id) const; QString pageTitle() const;
     void togglePad(); void navStep(int key);
+    // GPU OpenGL ES: gambar game dikirim sebagai tekstur, GPU yang memperbesar (bilinear). Menu CPU > GPU OpenGL ES.
+    void paintScene(QPainter& p, bool gl);     // seluruh gambar layar (dipakai jalur CPU & jalur GPU)
+    void glPaint(QPaintDevice* dev);           // dipanggil GlSurface::paintEvent
+    void refresh();                            // minta gambar ulang (ke permukaan GPU bila aktif)
+    void syncGl();                             // buat / hapus permukaan GPU sesuai mode tampilan OpenGL ES
+    bool m_gpu, m_glBilinear, m_gpuGuard; QString m_gpuErr; GlSurface* m_gl;
     QRect targetRect(const QImage& f) const;
     const QImage* filtered(const QImage& f, const QSize& tsz, bool& smooth);
     void stepFilter(int dir);
