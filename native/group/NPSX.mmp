@@ -1,6 +1,6 @@
 TARGET          NPSX.exe
 TARGETTYPE      exe
-UID             0x100039CE 0xE6A7C921
+UID             0x100039CE 0xE6A7C922
 TARGETPATH      \system\programs
 
 SOURCEPATH      ..\src
