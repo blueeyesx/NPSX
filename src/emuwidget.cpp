@@ -35,6 +35,7 @@ void npsx_log(const char* fmt, ...);   // core.cpp
 
 #ifdef NPSX_GL
 // Diagnosis: OR dari 256 piksel contoh frame. 0 berarti frame dari core memang hitam (bukan masalah GL).
+static bool g_gl565 = true, g_gl565ok = false;   // unggah video RGB565 langsung (tanpa konversi CPU); otomatis mati bila tekstur terbaca hitam
 static quint32 npsxSample(const QImage& im) {
     if (im.isNull()) return 0;
     quint32 acc = 0;
@@ -321,15 +322,12 @@ protected:
             const QImage* img = m_emu->filtered(f, r.size(), smooth);
             QImage conv;
             const QImage::Format fm = img->format();
-#ifdef NPSX_GL_VIDEO565
-            if ((fm != QImage::Format_RGB16 && fm != QImage::Format_RGB32) || (fm == QImage::Format_RGB16 && (img->width() & 1))) {
-                conv = img->convertToFormat(QImage::Format_RGB32); img = &conv;
-            }
-#else
-            // Tekstur video selalu RGBA8888 (alpha dipaksa 1 di shader). Unggah RGB565 langsung (GL_UNSIGNED_SHORT_5_6_5)
-            // diduga menghasilkan tekstur hitam di driver GPU Symbian; definisikan NPSX_GL_VIDEO565 untuk mengaktifkannya lagi.
-            if (fm != QImage::Format_RGB32) { conv = img->convertToFormat(QImage::Format_RGB32); img = &conv; }
-#endif
+            // RGB565 langsung ke GPU = tanpa konversi piksel di CPU (jauh lebih ringan di ARM11). Diverifikasi otomatis di bawah.
+            if (g_gl565) {
+                if ((fm != QImage::Format_RGB16 && fm != QImage::Format_RGB32) || (fm == QImage::Format_RGB16 && (img->width() & 1))) {
+                    conv = img->convertToFormat(QImage::Format_RGB32); img = &conv;
+                }
+            } else if (fm != QImage::Format_RGB32) { conv = img->convertToFormat(QImage::Format_RGB32); img = &conv; }
             if (dg) npsx_log("GL raw #%d: isi frame core=0x%06x, dikirim=0x%06x, target %d,%d %dx%d", m_n,
                              (unsigned)npsxSample(f), (unsigned)npsxSample(*img), r.left(), r.top(), r.width(), r.height());
             const bool rgb16 = (img->format() == QImage::Format_RGB16);
@@ -341,6 +339,18 @@ protected:
             glUniform1f(m_uSwap, rgb16 ? 0.0f : 1.0f);
             glUniform1f(m_uOpq, 1.0f);
             quad(r);
+            if (rgb16 && g_gl565 && !g_gl565ok && m_n >= 2 && m_n <= 90 && npsxSample(*img) != 0) {
+                // verifikasi: sumber tidak hitam, tapi apakah hasil gambar GPU juga tidak hitam?
+                quint32 acc = 0; GLubyte row[4 * 640];
+                for (int j = 1; j <= 5; ++j) {
+                    const int y = height() - 1 - (r.top() + r.height() * j / 6);
+                    const int w = r.width() < 640 ? r.width() : 640;
+                    glReadPixels(r.left(), y, w, 1, GL_RGBA, GL_UNSIGNED_BYTE, row);
+                    for (int i = 0; i < w * 4; i += 4) acc |= row[i] | row[i + 1] | row[i + 2];
+                }
+                if (acc) { g_gl565ok = true; npsx_log("GL: video RGB565 langsung terverifikasi (frame #%d)", m_n); }
+                else { g_gl565 = false; m_vw = m_vh = m_vfmt = 0; npsx_log("GL: video RGB565 tampil hitam, kembali ke RGBA8888 (frame #%d)", m_n); }
+            }
             if (dg) {   // baca balik satu piksel di tengah video: hitam di sini = masalah tekstur/GPU, bukan UI
                 GLubyte px[4] = { 0, 0, 0, 0 };
                 glReadPixels(r.left() + r.width() / 2, height() - 1 - (r.top() + r.height() / 2), 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
