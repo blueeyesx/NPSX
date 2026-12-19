@@ -45,7 +45,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential gcc g++ make perl flex bison zlib1g-dev zlib1g:i386 \
-            unshield unzip curl ca-certificates libc6:i386 lib32stdc++6
+            unshield unzip curl ca-certificates libc6:i386 lib32stdc++6 \\
+            wine wine32:i386
           sudo apt-get clean
 
       - name: Build RetroSym toolchain and SDKs
@@ -78,6 +79,9 @@ jobs:
           printf '#!/bin/sh\nexec /usr/bin/perl "$@"\n' > "$PERL_SHIM_DIR/perl"
           chmod 755 "$PERL_SHIM_DIR/perl"
           export PATH="$PERL_SHIM_DIR:$EPOCROOT/epoc32/tools:/usr/bin:/bin:$PATH"
+
+          export WINEDEBUG=-all
+          wine --version
 
           echo "SDK target: $SDK_TARGET"
           echo "EPOCROOT=$EPOCROOT"
