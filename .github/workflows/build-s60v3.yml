@@ -71,8 +71,12 @@ jobs:
             exit 1
           fi
 
+          # The legacy Symbian build scripts must use Ubuntu's system Perl.
+          export PATH="/usr/bin:/bin:$PATH"
           echo "SDK target: $SDK_TARGET"
           echo "EPOCROOT=$EPOCROOT"
+          echo "Perl executable: $(command -v perl)"
+          ls -l "$(command -v perl)"
           cd "$GITHUB_WORKSPACE/native/group"
           bldmake bldfiles
           abld build gcce urel
