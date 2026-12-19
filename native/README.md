@@ -30,6 +30,7 @@ does not include the initial S60 3rd Edition (Pre-FP1 / S60 3.0) SDK.
 ## Port status
 
 - Native Avkon application entry point, document, AppUi and CCoeControl view scaffold: added.
+- Avkon launcher registration resources (`NPSX.rss`, `NPSX_reg.rss`) are now included in the MMP build. The launcher caption is `NPSX`; no custom icon is bundled yet.
 - Native cover-flow rendering, game scanning, PS1 input mapping, settings, orientation,
   audio/video callbacks and PCSX-ReARMed core integration: not yet ported.
 - The current output is an EXE scaffold only. It is not a playable emulator.
