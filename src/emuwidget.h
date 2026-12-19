@@ -99,7 +99,7 @@ private:
     void syncGl();                             // buat / hapus permukaan GPU sesuai mode tampilan OpenGL ES
     bool m_gpu, m_glBilinear, m_gpuGuard, m_vsync; int m_glFilter, m_glScanLvl;   // m_glScanLvl: 1..5; m_glFilter: 0 Bilinear, 1 Nearest-neighbor, 2 Scanlines
     void stepGlFilter(int dir);
-    int m_fpsLock; qint64 m_lastDrawMs;   // Kunci FPS (0 = OFF, 10..60 kelipatan 5)
+    int m_fpsLock; double m_nextDraw;   // Kunci FPS (0 = OFF, 10..60 kelipatan 5)
     void stepFpsLock(int dir);
     bool itemDim(int id) const;           // item menu yang sedang tidak berlaku (diberi warna abu-abu)
     bool scanLvlOn() const { return m_view == 5 && m_glFilter == 2; }   // Level Scanlines hanya bisa diubah bila Tampilan = OpenGL ES dan Filter GPU = Scanlines

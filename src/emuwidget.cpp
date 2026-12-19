@@ -616,7 +616,7 @@ EmuWidget::EmuWidget(QWidget* p) : QWidget(p), m_next(0), m_showPad(true), m_men
     m_editing(false), m_dragGrp(-1), m_lastFc(0), m_navKey(0) {
     m_fpsRun = m_fpsDraw = 0; m_fpsT = 0;
     m_keyMask = 0; m_touchMask = 0; m_showLog = false;
-    m_gpu = false; m_glBilinear = true; m_glFilter = 0; m_glScanLvl = 3; m_fpsLock = 0; m_lastDrawMs = 0; m_vsync = false; m_gpuGuard = false; m_gl = 0;
+    m_gpu = false; m_glBilinear = true; m_glFilter = 0; m_glScanLvl = 3; m_fpsLock = 0; m_nextDraw = 0.0; m_vsync = false; m_gpuGuard = false; m_gl = 0;
     m_macroFn[0] = RETRO_DEVICE_ID_JOYPAD_A; m_macroFn[1] = -1;
     m_macroOn[0] = m_macroOn[1] = m_macroHeld[0] = m_macroHeld[1] = false;
     m_nativeSeen = false; m_nativeLog = 0; s_inst = this;
@@ -732,7 +732,7 @@ void EmuWidget::applySettings() {
     c.setFpsLock(m_fpsLock);
     c.setHalfSkip(m_fpsLock == 0 && m_skip == 4);          // 4 = Frameskip 1.5 (Auto: batas maksimum digilir 1 <-> 2)
     if (m_fpsLock > 0) {
-        c.setVar("pcsx_rearmed_frameskip_type", "disabled");      // Kunci FPS aktif: frameskip diatur per frame oleh Core::videoCb
+        // Kunci FPS aktif: frameskip diatur oleh Core::updateLock (sekali, bukan per frame)
     } else if (m_autoSkip) {
         c.setVar("pcsx_rearmed_frameskip_type", "auto");
         c.setVar("pcsx_rearmed_frameskip_interval", m_skip == 3 ? "3" : (m_skip == 2 ? "2" : "1"));   // Auto ON: batas maksimum lompat frame
@@ -835,6 +835,8 @@ void EmuWidget::stop() {
 // dan tidak saling menimpa (mis. D-pad fisik + tombol bulat layar).
 void EmuWidget::pushButtons() {
     quint32 m = m_keyMask | m_touchMask | macroMask();
+    { static quint32 last = 0xffffffffu; static int n = 0;   // diagnosis tombol "nyangkut": catat perubahan status tombol yang dikirim ke core
+      if (m != last && n < 400) { ++n; last = m; npsx_log("PAD mask=0x%x (fisik=0x%x sentuh=0x%x)", (unsigned)m, (unsigned)m_keyMask, (unsigned)m_touchMask); } }
     for (unsigned id = 0; id < 16; ++id) Core::get().setButton(id, (m >> id) & 1);
 }
 
@@ -886,9 +888,10 @@ void EmuWidget::frame() {              // pacing dengan catch-up agar kompensasi
     if (fc != m_lastFc) {
         m_lastFc = fc;
         bool draw = true;
-        if (m_fpsLock > 0) {                                 // pengaman: gambar tidak lebih sering dari target walau core tidak melompat frame
-            const qint64 nowMs = (qint64)m_clock.elapsed();
-            if (nowMs - m_lastDrawMs < (qint64)(600.0 / m_fpsLock)) draw = false; else m_lastDrawMs = nowMs;
+        if (m_fpsLock > 0 && !Core::get().lockCore()) {      // target bukan kelipatan bulat: batasi tampilan berdasarkan waktu (core tetap me-render semua frame)
+            const double nowMs = (double)m_clock.elapsed(), period = 1000.0 / m_fpsLock;
+            if (nowMs + 1.0 < m_nextDraw) draw = false;
+            else m_nextDraw = (nowMs - m_nextDraw > period) ? nowMs + period : m_nextDraw + period;
         }
         if (draw) { ++m_fpsDraw; refresh(); }
     }
@@ -899,7 +902,8 @@ void EmuWidget::frame() {              // pacing dengan catch-up agar kompensasi
             double sec = (ms - m_fpsT) / 1000.0;
             int run = (int)(m_fpsRun / sec + 0.5), drw = (int)(m_fpsDraw / sec + 0.5);
             m_fpsT = ms; m_fpsRun = m_fpsDraw = 0;
-            QString t = QString("FPS %1  (gambar %2)").arg(run).arg(drw);
+            QString t = (m_fpsLock > 0) ? QString("FPS %1  (game %2)").arg(drw).arg(run)   // Kunci FPS: tampilkan laju gambar, kecepatan game di kurung
+                                        : QString("FPS %1  (gambar %2)").arg(run).arg(drw);
             if (t != m_fpsText) { m_fpsText = t; m_pmFps = QPixmap(); refresh(); }
         }
     }
@@ -1745,7 +1749,7 @@ void EmuWidget::paintOverlay(QPainter& p) {
             else if (m_page == 1) {
                 int cid = (m_sel >= 0 && m_sel < m_items.size()) ? m_items[m_sel].id : -1;
                 note = (cid == MI_FILTER) ? "Kiri/kanan atau ketuk sisi kiri = sebelumnya. Berat: HQ, xBRZ, SAI"
-                                          : (cid == MI_FPSLOCK) ? "Batas gambar/detik, kecepatan game tetap penuh. Frameskip diabaikan"
+                                          : (cid == MI_FPSLOCK) ? "Hemat CPU di 60/30/20/15/10; lainnya hanya batasi tampilan"
                                           : "*berlaku saat game dimuat ulang";
             }
             else if (m_page == 6) {
@@ -1930,7 +1934,7 @@ void EmuWidget::stepFpsLock(int dir) {
     if (i > 12) i = 0;
     if (i < 0) i = 12;
     m_fpsLock = i * 5;
-    m_lastDrawMs = 0;
+    m_nextDraw = 0.0;
 }
 
 bool EmuWidget::itemDim(int id) const {
