@@ -29,6 +29,21 @@ extern "C" void npsx_audio_set_stretch(int on);   // symbian_audio.cpp
 void npsx_log(const char* fmt, ...);   // core.cpp
 
 #ifdef NPSX_GL
+// Diagnosis: OR dari 256 piksel contoh frame. 0 berarti frame dari core memang hitam (bukan masalah GL).
+static quint32 npsxSample(const QImage& im) {
+    if (im.isNull()) return 0;
+    quint32 acc = 0;
+    for (int j = 0; j < 16; ++j) {
+        const uchar* line = im.scanLine(im.height() * j / 16);
+        for (int i = 0; i < 16; ++i) {
+            const int x = im.width() * i / 16;
+            if (im.format() == QImage::Format_RGB16) acc |= ((const quint16*)line)[x];
+            else acc |= ((const quint32*)line)[x] & 0x00FFFFFFu;
+        }
+    }
+    return acc;
+}
+
 // Permukaan OpenGL ES di atas EmuWidget. Jalur utama (NPSX_GLRAW, OpenGL ES 2.0 langsung): video dan lapisan UI
 // (tombol, FPS, menu - digambar di gambar raster biasa) diunggah sebagai tekstur dan digambar sebagai dua segi empat
 // oleh GPU. Paint engine OpenGL milik Qt TIDAK dipakai (crash di Symbian). Input dilempar balik ke EmuWidget.
@@ -36,7 +51,7 @@ class GlSurface : public QGLWidget {
 public:
     GlSurface(EmuWidget* emu, const QGLFormat& fmt) : QGLWidget(fmt, emu), m_emu(emu) {
 #ifdef NPSX_GLRAW
-        m_prog = 0; m_texV = 0; m_texU = 0; m_uTex = m_uSwap = 0;
+        m_prog = 0; m_texV = 0; m_texU = 0; m_uTex = m_uSwap = m_uOpq = 0;
         m_vw = m_vh = m_vfmt = 0; m_uw = m_uh = m_ufmt = 0; m_sig = 0; m_n = 0;
 #endif
         setAttribute(Qt::WA_AcceptTouchEvents);
@@ -66,8 +81,8 @@ protected:
         npsx_log("GL raw: initializeGL");
         const char* vs = "attribute vec2 a_pos; attribute vec2 a_uv; varying vec2 v_uv;\n"
                          "void main() { gl_Position = vec4(a_pos, 0.0, 1.0); v_uv = a_uv; }\n";
-        const char* fs = "precision mediump float; varying vec2 v_uv; uniform sampler2D u_tex; uniform float u_swap;\n"
-                         "void main() { vec4 c = texture2D(u_tex, v_uv); if (u_swap > 0.5) c = c.bgra; gl_FragColor = c; }\n";
+        const char* fs = "precision mediump float; varying vec2 v_uv; uniform sampler2D u_tex; uniform float u_swap; uniform float u_opq;\n"
+                         "void main() { vec4 c = texture2D(u_tex, v_uv); if (u_swap > 0.5) c = c.bgra; if (u_opq > 0.5) c.a = 1.0; gl_FragColor = c; }\n";
         GLuint v = compileSh(GL_VERTEX_SHADER, vs), f = compileSh(GL_FRAGMENT_SHADER, fs);
         m_prog = glCreateProgram();
         glAttachShader(m_prog, v); glAttachShader(m_prog, f);
@@ -75,7 +90,7 @@ protected:
         glLinkProgram(m_prog);
         GLint ok = 0; glGetProgramiv(m_prog, GL_LINK_STATUS, &ok);
         if (!ok) { char buf[256]; GLsizei n = 0; glGetProgramInfoLog(m_prog, 255, &n, buf); buf[n] = 0; npsx_log("GL link gagal: %s", buf); }
-        m_uTex = glGetUniformLocation(m_prog, "u_tex"); m_uSwap = glGetUniformLocation(m_prog, "u_swap");
+        m_uTex = glGetUniformLocation(m_prog, "u_tex"); m_uSwap = glGetUniformLocation(m_prog, "u_swap"); m_uOpq = glGetUniformLocation(m_prog, "u_opq");
         glGenTextures(1, &m_texV); glGenTextures(1, &m_texU);
         glDisable(GL_DEPTH_TEST);
         npsx_log("GL raw: shader ok=%d vendor=%s renderer=%s", (int)ok, (const char*)glGetString(GL_VENDOR), (const char*)glGetString(GL_RENDERER));
@@ -106,7 +121,7 @@ protected:
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     }
     void paintGL() {
-        const bool lg = (m_n < 3); ++m_n;
+        const bool lg = (m_n < 3); ++m_n; const bool dg = lg || (m_n == 120);
         if (lg) npsx_log("GL raw #%d: mulai %dx%d", m_n, width(), height());
         glViewport(0, 0, width(), height());
         glDisable(GL_BLEND);
@@ -125,9 +140,17 @@ protected:
             const QImage* img = m_emu->filtered(f, r.size(), smooth);
             QImage conv;
             const QImage::Format fm = img->format();
+#ifdef NPSX_GL_VIDEO565
             if ((fm != QImage::Format_RGB16 && fm != QImage::Format_RGB32) || (fm == QImage::Format_RGB16 && (img->width() & 1))) {
                 conv = img->convertToFormat(QImage::Format_RGB32); img = &conv;
             }
+#else
+            // Tekstur video selalu RGBA8888 (alpha dipaksa 1 di shader). Unggah RGB565 langsung (GL_UNSIGNED_SHORT_5_6_5)
+            // diduga menghasilkan tekstur hitam di driver GPU Symbian; definisikan NPSX_GL_VIDEO565 untuk mengaktifkannya lagi.
+            if (fm != QImage::Format_RGB32) { conv = img->convertToFormat(QImage::Format_RGB32); img = &conv; }
+#endif
+            if (dg) npsx_log("GL raw #%d: isi frame core=0x%06x, dikirim=0x%06x, target %d,%d %dx%d", m_n,
+                             (unsigned)npsxSample(f), (unsigned)npsxSample(*img), r.left(), r.top(), r.width(), r.height());
             const bool rgb16 = (img->format() == QImage::Format_RGB16);
             if (lg) npsx_log("GL raw #%d: video %dx%d %s", m_n, img->width(), img->height(), rgb16 ? "RGB565" : "RGBA8888");
             upload(m_texV, img->width(), img->height(), rgb16 ? GL_RGB : GL_RGBA,
@@ -135,8 +158,13 @@ protected:
                    smooth || m_emu->m_glBilinear);
             if (lg) npsx_log("GL raw #%d: video terunggah", m_n);
             glUniform1f(m_uSwap, rgb16 ? 0.0f : 1.0f);
+            glUniform1f(m_uOpq, 1.0f);
             quad(r);
-            if (lg) npsx_log("GL raw #%d: video tergambar", m_n);
+            if (dg) {   // baca balik satu piksel di tengah video: hitam di sini = masalah tekstur/GPU, bukan UI
+                GLubyte px[4] = { 0, 0, 0, 0 };
+                glReadPixels(r.left() + r.width() / 2, height() - 1 - (r.top() + r.height() / 2), 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+                npsx_log("GL raw #%d: video tergambar, piksel tengah=%02x%02x%02x%02x", m_n, px[0], px[1], px[2], px[3]);
+            }
         }
 
         // Lapisan UI (tombol layar, FPS, menu): digambar di gambar raster hanya bila berubah, lalu jadi satu tekstur
@@ -157,7 +185,13 @@ protected:
         glEnable(GL_BLEND);
         glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         glUniform1f(m_uSwap, 1.0f);
+        glUniform1f(m_uOpq, 0.0f);
         quad(QRect(0, 0, sz.width(), sz.height()));
+        if (dg) {
+            GLubyte px[4] = { 0, 0, 0, 0 };
+            glReadPixels(width() / 2, height() / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+            npsx_log("GL raw #%d: setelah UI, piksel tengah=%02x%02x%02x%02x", m_n, px[0], px[1], px[2], px[3]);
+        }
         glDisable(GL_BLEND);
         if (lg) npsx_log("GL raw #%d: selesai, glGetError=0x%x", m_n, (unsigned)glGetError());
         if (m_n == 1) QTimer::singleShot(800, m_emu, SLOT(glGuardOff()));   // gambar pertama aman -> lepas penanda crash
@@ -169,7 +203,7 @@ protected:
 private:
     EmuWidget* m_emu;
 #ifdef NPSX_GLRAW
-    GLuint m_prog, m_texV, m_texU; GLint m_uTex, m_uSwap;
+    GLuint m_prog, m_texV, m_texU; GLint m_uTex, m_uSwap, m_uOpq;
     int m_vw, m_vh, m_vfmt, m_uw, m_uh, m_ufmt; quint32 m_sig; int m_n; QImage m_ov;
 #endif
 };
