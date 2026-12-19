@@ -1,6 +1,10 @@
 # NPSX - emulator PS1 untuk Symbian Anna, oleh NRetro
 # Nokia E6 / Symbian^3 Anna  (Qt 4.7.4, Qt SDK + Nokia Qt SDK 1.2)
 QT += core gui multimedia
+# GPU OpenGL ES (Menu > CPU > GPU OpenGL ES). Bila build gagal karena QtOpenGL tidak ada di SDK,
+# hapus dua baris di bawah: aplikasi tetap jadi, menu GPU menampilkan "tidak ada di build ini".
+QT += opengl
+DEFINES += NPSX_GL
 TARGET = NPSX
 TEMPLATE = app
 VERSION = 0.1.0

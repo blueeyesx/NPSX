@@ -44,3 +44,12 @@ Belum pernah dijalankan: instalasi senyap Qt SDK (`.github/ci/qtsdk-install.qs`)
 - ON: WSOLA (`src/wsola.h`) — suara direntangkan tanpa mengubah nada, sambungan dicari di titik gelombang yang mirip lalu di-crossfade. Murni integer, ±1% CPU.
 - OFF: resampler linear — tanpa celah, tetapi nada ikut turun sedikit saat emulasi melambat.
 - Batas peregangan 25% (`KMaxStretch`). Di bawah ±45 FPS emulator terlalu lambat untuk ditutup audio saja; gunakan frameskip/Dynarec.
+
+## GPU OpenGL ES
+- Pilih di Menu > Video > Tampilan: **OpenGL ES** (mode ke-6). Mode lain tetap jalur CPU.
+- Di mode ini core hanya memberi frame asli (320x240, 16-bit); frame dikirim ke GPU sebagai tekstur dan GPU yang memperbesar ke layar. Tombol layar dan menu ikut digambar GPU (satu `QPainter`, paint engine OpenGL).
+- Menu > CPU > **Filter GPU OpenGL ES: None / Bilinear** (default Bilinear): None = piksel tajam (nearest), Bilinear = halus. Hanya berlaku di mode OpenGL ES.
+- Filter video CPU (HQ, xBRZ, dll.) tetap dikerjakan CPU; hasilnya diunggah sebagai tekstur.
+- Pengaman: sebelum permukaan GPU dibuat, tanda `gpuguard` ditulis; dihapus setelah gambar pertama berhasil. Jika aplikasi crash, peluncuran berikutnya otomatis kembali ke mode tampilan CPU ("crash terdeteksi"). Bila OpenGL gagal dibuat, mode juga kembali ke CPU.
+- `npsx.log` mencatat jenis paint engine (OpenGL ES 2.0 atau 1.x).
+- Belum diuji di perangkat. Paling berisiko: sentuhan/multitouch dan tombol fisik saat mode OpenGL ES (permukaan GPU adalah jendela native di atas EmuWidget). Bila build gagal karena QtOpenGL tidak ada di SDK, hapus `QT += opengl` dan `DEFINES += NPSX_GL` di NPSX.pro.
