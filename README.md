@@ -47,7 +47,7 @@ Belum pernah dijalankan: instalasi senyap Qt SDK (`.github/ci/qtsdk-install.qs`)
 
 ## GPU OpenGL ES
 - Pilih di Menu > Video > Tampilan: **OpenGL ES** (mode ke-6). Mode lain tetap jalur CPU.
-- Di mode ini core hanya memberi frame asli (320x240, 16-bit); frame dikirim ke GPU sebagai tekstur dan GPU yang memperbesar ke layar. Tombol layar dan menu ikut digambar GPU (satu `QPainter`, paint engine OpenGL).
+- Di mode ini core hanya memberi frame asli (320x240); frame dikirim ke GPU sebagai tekstur dan GPU yang memperbesar ke layar. Tombol layar dan menu ikut digambar GPU (satu `QPainter`, paint engine OpenGL).
 - Menu > CPU > **Filter GPU OpenGL ES: None / Bilinear** (default Bilinear): None = piksel tajam (nearest), Bilinear = halus. Hanya berlaku di mode OpenGL ES.
 - Filter video CPU (HQ, xBRZ, dll.) tetap dikerjakan CPU; hasilnya diunggah sebagai tekstur.
 - Pengaman: sebelum permukaan GPU dibuat, tanda `gpuguard` ditulis; dihapus setelah gambar pertama berhasil. Jika aplikasi crash, peluncuran berikutnya otomatis kembali ke mode tampilan CPU ("crash terdeteksi"). Bila OpenGL gagal dibuat, mode juga kembali ke CPU.
