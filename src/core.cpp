@@ -141,6 +141,16 @@ static void bilinear2xRgb565(const char* src, size_t pitch, char* dst, size_t ds
 void Core::videoCb(const void* d, unsigned w, unsigned h, size_t pitch) {
     if (!d) return;                                   // frame di-skip oleh core
     Core& c = get();
+    if (c.m_lockFps > 0) {                            // Kunci FPS: pilih jumlah frame yang dilompati setelah frame ini (rata-rata = fps core / target - 1)
+        double k = c.m_fps / c.m_lockFps - 1.0; if (k < 0.0) k = 0.0;
+        int iv = (int)k; c.m_lockAcc += k - iv;
+        if (c.m_lockAcc >= 0.999) { ++iv; c.m_lockAcc -= 1.0; }
+        if (iv != c.m_lockIv) {
+            c.m_lockIv = iv;
+            if (iv <= 0) c.setVar("pcsx_rearmed_frameskip_type", "disabled");
+            else { c.setVar("pcsx_rearmed_frameskip_type", "fixed_interval"); c.setVar("pcsx_rearmed_frameskip_interval", QByteArray::number(iv).constData()); }
+        }
+    }
     if (c.m_halfSkip) { c.m_hsToggle = !c.m_hsToggle; c.setVar("pcsx_rearmed_frameskip_interval", c.m_hsToggle ? "2" : "1"); }
     if (c.m_inBoot) {   // BIOS dianggap selesai saat layar 640 kembali ke resolusi game
         ++c.m_bootCount;
