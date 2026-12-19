@@ -23,3 +23,13 @@ LIBRARY         bafl.lib
 CAPABILITY      ReadUserData WriteUserData UserEnvironment
 EPOCSTACKSIZE   0x10000
 EPOCHEAPSIZE    0x400000 0x2000000
+
+START RESOURCE NPSX.rss
+HEADER
+TARGETPATH    \\resource\\apps
+END
+
+START RESOURCE NPSX_reg.rss
+DEPENDS NPSX.rsg
+TARGETPATH    \\private\\10003a3f\\import\\apps
+END
