@@ -5,6 +5,11 @@
 #include <QPainterPath>
 #include <QKeyEvent>
 #include <QTouchEvent>
+#include "orient.h"
+#if defined(SYMBIAN_BUILD) && defined(NPSX_S60V3)
+#include <aknappui.h>
+#include <eikenv.h>
+#endif
 #include <QMouseEvent>
 #include <QSettings>
 #include <QFile>
@@ -20,7 +25,7 @@ extern "C" void npsx_audio_set_stretch(int on);   // symbian_audio.cpp
 // id item menu
 enum {
     MI_RESUME = 0, MI_SAVE, MI_LOAD, MI_SLOT, MI_VIDEO, MI_AUDIO, MI_CONTROLS, MI_EXIT,  // halaman 0: Menu
-    MI_VIEW, MI_CLOCK, MI_DRC, MI_ASKIP, MI_SKIP, MI_FASTGPU, MI_FPS, MI_BOOT, MI_LIGHT, MI_BLEND, MI_FILTER, MI_BACK, // halaman 1: Video
+    MI_VIEW, MI_CLOCK, MI_DRC, MI_ASKIP, MI_SKIP, MI_FASTGPU, MI_FPS, MI_BOOT, MI_LIGHT, MI_BLEND, MI_FILTER, MI_ORIENT, MI_BACK, // halaman 1: Video
     MI_VOL, MI_VOLP, MI_STRETCH,                                                                        // halaman 2: Audio
     MI_KEYS, MI_PADMENU,                                                                  // halaman 3: Atur tombol
     MI_KEYRESET,                                                                          // halaman 4: Atur tombol fisik
@@ -62,6 +67,11 @@ static int stepCpuClock(int cur, int dir) {
 
 // Aksi yang bisa di-mapping ke tombol fisik
 struct Act { const char* name; unsigned id; };
+#ifdef NPSX_S60V3
+#define NPSX_PAD_DEFAULT false      // S60v3: tidak ada layar sentuh
+#else
+#define NPSX_PAD_DEFAULT true
+#endif
 static const int NACT = 14;
 static const Act ACTS[NACT] = {
     { "Atas",     RETRO_DEVICE_ID_JOYPAD_UP },
@@ -101,6 +111,21 @@ static const DefKey DEFKEYS[] = {
 };
 static const int NDEFKEYS = sizeof(DEFKEYS) / sizeof(DEFKEYS[0]);
 
+#ifdef NPSX_S60V3
+// Tambahan bawaan untuk ponsel S60v3 tanpa QWERTY (N95/N82/N86/C5 = keypad 12 tombol; E72 tetap bisa
+// memakai huruf di atas). Tombol C (Backspace), Menu dan softkey kiri membuka menu (lihat "reserved").
+// Semua bisa diubah di Menu > Tombol.
+static const DefKey S60KEYS[] = {
+    { Qt::Key_5, RETRO_DEVICE_ID_JOYPAD_B },  { Qt::Key_6, RETRO_DEVICE_ID_JOYPAD_A },
+    { Qt::Key_4, RETRO_DEVICE_ID_JOYPAD_Y },  { Qt::Key_8, RETRO_DEVICE_ID_JOYPAD_X },
+    { Qt::Key_1, RETRO_DEVICE_ID_JOYPAD_L },  { Qt::Key_3, RETRO_DEVICE_ID_JOYPAD_R },
+    { Qt::Key_7, RETRO_DEVICE_ID_JOYPAD_L2 }, { Qt::Key_9, RETRO_DEVICE_ID_JOYPAD_R2 },
+    { Qt::Key_Asterisk, RETRO_DEVICE_ID_JOYPAD_SELECT }, { Qt::Key_NumberSign, RETRO_DEVICE_ID_JOYPAD_START },
+    { Qt::Key_0, RETRO_DEVICE_ID_JOYPAD_START }
+};
+static const int NS60KEYS = sizeof(S60KEYS) / sizeof(S60KEYS[0]);
+#endif
+
 static QString keyName(int k) {
     switch (k) {
     case Qt::Key_Up: return "Atas";   case Qt::Key_Down: return "Bawah";
@@ -116,6 +141,42 @@ static QString keyName(int k) {
 }
 
 void npsx_log(const char* fmt, ...);   // core.cpp
+// ---------- orientasi layar ----------
+int g_npsxFlip = 0;
+const char* npsxOrientName(int m) {
+    static const char* n[5] = { "Auto", "Landscape", "Portrait", "Landscape Terbalik", "Portrait Terbalik" };
+    return n[(m < 0 || m > 4) ? 0 : m];
+}
+int npsxLoadOrientation() {
+    QSettings s("NRetro", "NPSX");
+    int o = s.value("orient", 1).toInt();          // bawaan Landscape (sama seperti sebelumnya)
+    return (o < 0 || o > 4) ? 1 : o;
+}
+void npsxApplyOrientation(QWidget* top, int mode) {
+    if (mode < 0 || mode > 4) mode = 1;
+    g_npsxFlip = (mode == 3 || mode == 4) ? 1 : 0;
+    const bool land = (mode == 1 || mode == 3), port = (mode == 2 || mode == 4);
+#ifdef SYMBIAN_BUILD
+#ifdef NPSX_S60V3
+    CAknAppUi* ui = static_cast<CAknAppUi*>(CEikonEnv::Static()->EikAppUi());
+    if (ui) {
+        TRAP_IGNORE(ui->SetOrientationL(land ? CAknAppUiBase::EAppUiOrientationLandscape
+                                             : port ? CAknAppUiBase::EAppUiOrientationPortrait
+                                                    : CAknAppUiBase::EAppUiOrientationAutomatic));
+    }
+#else
+    if (top) {
+        top->setAttribute(Qt::WA_LockLandscapeOrientation, land);
+        top->setAttribute(Qt::WA_LockPortraitOrientation, port);
+        top->setAttribute(Qt::WA_AutoOrientation, mode == 0);
+    }
+#endif
+#else
+    Q_UNUSED(land); Q_UNUSED(port);
+#endif
+    if (top) top->update();
+}
+
 EmuWidget* EmuWidget::s_inst = 0;
 
 // Catat kejadian sentuh ke npsx.log hanya bila "bentuknya" berubah (jumlah jari/status), maks 400 baris.
@@ -148,9 +209,9 @@ static int stepVol(int v, int dir) {
     return qBound(0, v, 400);
 }
 
-EmuWidget::EmuWidget(QWidget* p) : QWidget(p), m_next(0), m_showPad(true), m_menuOpen(false),
+EmuWidget::EmuWidget(QWidget* p) : QWidget(p), m_next(0), m_showPad(NPSX_PAD_DEFAULT), m_menuOpen(false),
     m_touchSeen(false), m_sel(0), m_page(0), m_waitAct(-1), m_light(true), m_blend(false), m_fastGpu(true), m_showFps(false),
-    m_bootlogo(true), m_stretch(true), m_skip(0), m_autoSkip(true), m_noBlend(true), m_simpleSnd(false), m_slot(1), m_view(0), m_vol(50), m_filter(0), m_fimgFc(0), m_fimgEff(-1), m_padSize(1), m_padOpIdx(1),
+    m_bootlogo(true), m_stretch(true), m_skip(0), m_autoSkip(true), m_noBlend(true), m_simpleSnd(false), m_slot(1), m_view(0), m_vol(50), m_orient(1), m_filter(0), m_fimgFc(0), m_fimgEff(-1), m_padSize(1), m_padOpIdx(1),
     m_editing(false), m_dragGrp(-1), m_lastFc(0), m_navKey(0) {
     m_fpsRun = m_fpsDraw = 0; m_fpsT = 0;
     m_keyMask = 0; m_touchMask = 0; m_showLog = false;
@@ -158,7 +219,9 @@ EmuWidget::EmuWidget(QWidget* p) : QWidget(p), m_next(0), m_showPad(true), m_men
     m_macroOn[0] = m_macroOn[1] = m_macroHeld[0] = m_macroHeld[1] = false;
     m_nativeSeen = false; m_nativeLog = 0; s_inst = this;
     m_dbgPts = 0; m_dbgMaxPts = 0; m_dbgTouchEv = 0; m_dbgMouseEv = 0;
+#ifndef NPSX_S60V3
     setAttribute(Qt::WA_AcceptTouchEvents);
+#endif
     setAttribute(Qt::WA_OpaquePaintEvent);
     setFocusPolicy(Qt::StrongFocus);
     connect(&m_t, SIGNAL(timeout()), SLOT(frame()));
@@ -181,12 +244,16 @@ void EmuWidget::loadSettings() {
     m_noBlend  = s.value("noblend3", true).toBool();
     m_simpleSnd = s.value("ssimple", false).toBool();
     m_skip     = s.value("skip2", oldSkip > 0 ? oldSkip - 1 : 0).toInt();   // 0=Mati, 1..3
-    m_showPad  = s.value("pad", true).toBool();
+    m_showPad  = s.value("pad", NPSX_PAD_DEFAULT).toBool();
     m_slot     = s.value("slot", 1).toInt();
     const int oldView = s.value("view", 0).toInt();        // format lama: 2 = 1:1 (32-bit)
     const int v2 = s.value("view2", oldView == 2 ? 3 : oldView).toInt();   // 0,1,2,3 tanpa Native
     m_view     = s.value("view3", v2 == 0 ? 0 : v2 + 1).toInt();           // 0,1(Native),2,3,4
+#ifdef NPSX_S60V3
+    if (!s.contains("view3")) m_view = 3;                                      // 1:1 (16-bit) = 320x240 asli
+#endif
     m_vol      = s.value("vol2", 50).toInt();
+    m_orient   = npsxLoadOrientation();
     if (s.contains("filter2")) {
         m_filter = s.value("filter2", 0).toInt();
     } else {                                            // pengaturan versi lama: urutan filter sudah berubah
@@ -221,11 +288,18 @@ void EmuWidget::loadSettings() {
     Core::get().setDynarec(s.value("drc2", false).toBool());
 }
 
+void EmuWidget::stepOrient(int dir) {
+    m_orient = (m_orient + dir + 5) % 5;
+    npsxApplyOrientation(window(), m_orient);
+    saveSettings();
+    update();
+}
+
 void EmuWidget::saveSettings() {
     QSettings s("NRetro", "NPSX");
     s.setValue("light", m_light); s.setValue("blend", m_blend); s.setValue("fastgpu", m_fastGpu); s.setValue("showfps", m_showFps); s.setValue("showlog", m_showLog);
     s.setValue("bootlogo", m_bootlogo); s.setValue("tstretch", m_stretch); s.setValue("askip", m_autoSkip); s.setValue("skip2", m_skip); s.setValue("noblend3", m_noBlend); s.setValue("ssimple", m_simpleSnd); s.setValue("cpuclk", Core::get().cpuClock()); s.setValue("drc2", Core::get().dynarec());
-    s.setValue("pad", m_showPad); s.setValue("slot", m_slot); s.setValue("view3", m_view);
+    s.setValue("pad", m_showPad); s.setValue("slot", m_slot); s.setValue("view3", m_view); s.setValue("orient", m_orient);
     s.setValue("mfn0", m_macroFn[0]); s.setValue("mfn1", m_macroFn[1]);
     s.setValue("vol2", m_vol); s.setValue("filter2", m_filter); s.setValue("psz", m_padSize); s.setValue("pop", m_padOpIdx);
     for (int g = 0; g < G_COUNT; ++g) {
@@ -267,6 +341,9 @@ void EmuWidget::applySettings() {
 void EmuWidget::defaultKeys() {
     m_keymap.clear();
     for (int i = 0; i < NDEFKEYS; ++i) m_keymap.insert(DEFKEYS[i].key, DEFKEYS[i].id);
+#ifdef NPSX_S60V3
+    for (int i = 0; i < NS60KEYS; ++i) m_keymap.insert(S60KEYS[i].key, S60KEYS[i].id);   // menimpa 1/2 milik E6
+#endif
 }
 
 void EmuWidget::loadKeys() {
@@ -659,7 +736,7 @@ void EmuWidget::layoutMenu() {
     } else if (m_page == 6) {
         ids << MI_DRC << MI_CLOCK << MI_NOBLEND << MI_SINTERP << MI_FASTGPU << MI_LOG << MI_BACK;
     } else if (m_page == 1) {
-        ids << MI_VIEW << MI_FILTER << MI_ASKIP << MI_SKIP << MI_FPS << MI_BOOT << MI_LIGHT << MI_BLEND << MI_BACK;
+        ids << MI_VIEW << MI_FILTER << MI_ORIENT << MI_ASKIP << MI_SKIP << MI_FPS << MI_BOOT << MI_LIGHT << MI_BLEND << MI_BACK;
     } else if (m_page == 2) {
         ids << MI_VOLP << MI_VOL << MI_STRETCH << MI_BACK;
     } else if (m_page == 3) {
@@ -713,6 +790,7 @@ QString EmuWidget::itemText(int id) const {
         const char* v[5] = { "4:3 (32-bit)", "4:3 (16-bit) Native", "4:3 (32-bit) + Bilinear", "1:1 (16-bit)", "1:1 (32-bit)" };
         return QString("Tampilan: ") + v[m_view]; }
     case MI_FILTER:   return QString("Filter: ") + fltName(m_filter);
+    case MI_ORIENT:   return QString("Orientasi: ") + npsxOrientName(m_orient);
     case MI_DRC:      return QString("Dynarec CPU: ") + (!Core::get().dynarecSupported() ? "tidak tersedia" : (Core::get().dynarec() ? "ON" : (Core::get().dynarecCrashed() ? "OFF (crash terdeteksi)" : "OFF")));
     case MI_CLOCK:    return QString("CPU Clock PSX: ") + QString::number(Core::get().cpuClock()) + "%";
     case MI_ASKIP:    return QString("Frameskip Auto: ") + (m_autoSkip ? "ON" : "OFF");
@@ -837,6 +915,7 @@ void EmuWidget::activate(int id) {
     case MI_VOLP:     m_vol = m_vol < 10 ? 10 : m_vol < 25 ? 25 : m_vol < 50 ? 50 : 10; break;
     case MI_VIEW:     m_view = (m_view + 1) % 5; break;
     case MI_FILTER:   stepFilter(1); break;
+    case MI_ORIENT:   stepOrient(1); break;
     case MI_LIGHT:    m_light = !m_light; break;
     case MI_BLEND:    m_blend = !m_blend; break;
     case MI_FASTGPU:  m_fastGpu = !m_fastGpu; break;
@@ -983,6 +1062,7 @@ QRect EmuWidget::targetRect(const QImage& f) const {
 
 void EmuWidget::paintEvent(QPaintEvent*) {
     QPainter p(this);
+    if (g_npsxFlip) { p.translate(width(), height()); p.rotate(180); }
     const QImage& f = Core::get().frame();
     if (f.isNull()) {
         p.fillRect(rect(), Qt::black);
@@ -1156,7 +1236,7 @@ void EmuWidget::onNativePointer(int num, int kind, const QPoint& winPos) {
     m_nativeSeen = true;
     if (m_touchSeen) { m_nat.clear(); return; }   // jalur Qt (QTouchEvent) sudah jalan: itu satu-satunya sumber jari
     if (m_menuOpen || m_editing) { m_nat.clear(); return; }   // menu & editor tetap lewat event mouse
-    QPoint pos = mapFrom(window(), winPos);
+    QPoint pos = npsxFlipPt(mapFrom(window(), winPos), this);
     if (kind == 2) m_nat.remove(num); else m_nat[num] = pos;
     applyTouch(m_nat.values());
 }
@@ -1208,8 +1288,8 @@ bool EmuWidget::event(QEvent* e) {
     if (m_editing) {
         if (t == QEvent::MouseButtonPress || t == QEvent::MouseMove || t == QEvent::MouseButtonRelease) {
             QMouseEvent* me = static_cast<QMouseEvent*>(e);
-            if (t == QEvent::MouseButtonPress) editPress(me->pos());
-            else if (t == QEvent::MouseMove) editMove(me->pos());
+            if (t == QEvent::MouseButtonPress) editPress(npsxFlipPt(me->pos(), this));
+            else if (t == QEvent::MouseMove) editMove(npsxFlipPt(me->pos(), this));
             else editRelease();
             return true;
         }
@@ -1217,7 +1297,7 @@ bool EmuWidget::event(QEvent* e) {
             m_touchSeen = true;
             QTouchEvent* te = static_cast<QTouchEvent*>(e);
             if (!te->touchPoints().isEmpty()) {
-                QPoint pos = te->touchPoints().first().pos().toPoint();
+                QPoint pos = npsxFlipPt(te->touchPoints().first().pos().toPoint(), this);
                 if (t == QEvent::TouchBegin) editPress(pos);
                 else if (t == QEvent::TouchUpdate) editMove(pos);
             }
@@ -1231,13 +1311,13 @@ bool EmuWidget::event(QEvent* e) {
         ++m_dbgMouseEv;
         if (m_dbgMouseEv <= 30) npsx_log("MOUSE type=%d touchSeen=%d", (int)t, (int)m_touchSeen);
         if (m_menuOpen) {
-            if (t == QEvent::MouseButtonPress) menuTap(me->pos());
+            if (t == QEvent::MouseButtonPress) menuTap(npsxFlipPt(me->pos(), this));
             return true;
         }
-        if (t == QEvent::MouseButtonPress && hitUtility(me->pos())) return true;
+        if (t == QEvent::MouseButtonPress && hitUtility(npsxFlipPt(me->pos(), this))) return true;
         if (!m_touchSeen && !m_nativeSeen) {
             QList<QPoint> pts;
-            if (t != QEvent::MouseButtonRelease) pts << me->pos();
+            if (t != QEvent::MouseButtonRelease) pts << npsxFlipPt(me->pos(), this);
             applyTouch(pts);
             return true;
         }
@@ -1252,11 +1332,11 @@ bool EmuWidget::event(QEvent* e) {
         if (m_dbgPts > m_dbgMaxPts) m_dbgMaxPts = m_dbgPts;
         if (m_menuOpen) {
             if (t == QEvent::TouchBegin && !te->touchPoints().isEmpty())
-                menuTap(te->touchPoints().first().pos().toPoint());
+                menuTap(npsxFlipPt(te->touchPoints().first().pos().toPoint(), this));
             return true;
         }
         if (t == QEvent::TouchBegin && !te->touchPoints().isEmpty() &&
-            hitUtility(te->touchPoints().first().pos().toPoint())) return true;
+            hitUtility(npsxFlipPt(te->touchPoints().first().pos().toPoint(), this))) return true;
         // Daftar jari dikelola sendiri per id: tidak bergantung pada apakah sistem melaporkan
         // semua jari atau hanya jari yang berubah. TouchBegin/TouchEnd selalu mereset daftar,
         // sehingga tombol tidak bisa "nyangkut" kalau satu kejadian lepas hilang.
@@ -1272,8 +1352,8 @@ bool EmuWidget::event(QEvent* e) {
             foreach (const QTouchEvent::TouchPoint& tp, te->touchPoints()) {
                 if (tp.state() == Qt::TouchPointReleased) {
                     if (te->touchPoints().size() > 1)
-                        m_relPts.append(qMakePair(tp.pos().toPoint(), nowMs + 60));
-                } else m_tpts[tp.id()] = tp.pos().toPoint();
+                        m_relPts.append(qMakePair(npsxFlipPt(tp.pos().toPoint(), this), nowMs + 60));
+                } else m_tpts[tp.id()] = npsxFlipPt(tp.pos().toPoint(), this);
             }
             refreshTouch();
         }
@@ -1314,6 +1394,8 @@ void EmuWidget::navStep(int k) {
         } else if (id == MI_FILTER) {
             stepFilter(k == Qt::Key_Right ? 1 : -1);
             applySettings(); saveSettings();
+        } else if (id == MI_ORIENT) {
+            stepOrient(k == Qt::Key_Right ? 1 : -1);
         }
     }
     update();
@@ -1332,9 +1414,10 @@ void EmuWidget::navTick() {
 }
 
 void EmuWidget::keyPressEvent(QKeyEvent* e) {
-    int k = e->key();
+    int k = npsxFlipKey(e->key());
     { static int kn = 0; if (kn < 120) { ++kn; npsx_log("QTKEY press key=0x%x rep=%d jariAktif=%d", k, (int)e->isAutoRepeat(), m_nat.size()); } }
-    bool reserved = (k == Qt::Key_Backspace || k == Qt::Key_Escape || k == Qt::Key_Menu);
+    bool reserved = (k == Qt::Key_Backspace || k == Qt::Key_Escape || k == Qt::Key_Menu
+                     || k == Qt::Key_Context1 || k == Qt::Key_Context2);
 
     if (m_editing) {
         if (reserved && !e->isAutoRepeat()) endEdit();
@@ -1376,7 +1459,8 @@ void EmuWidget::keyPressEvent(QKeyEvent* e) {
 }
 
 void EmuWidget::keyReleaseEvent(QKeyEvent* e) {
-    if (m_navKey && e->key() == m_navKey && !e->isAutoRepeat()) { m_navT.stop(); m_navKey = 0; }
-    unsigned id = keyToId(e->key());
+    const int fk = npsxFlipKey(e->key());
+    if (m_navKey && fk == m_navKey && !e->isAutoRepeat()) { m_navT.stop(); m_navKey = 0; }
+    unsigned id = keyToId(fk);
     if (id < 16 && !e->isAutoRepeat()) { m_keyMask &= ~(1u << id); pushButtons(); }
 }

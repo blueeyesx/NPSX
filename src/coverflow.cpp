@@ -1,4 +1,5 @@
 #include "coverflow.h"
+#include "orient.h"
 #include <QPainter>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -29,6 +30,7 @@ void CoverFlow::paintEvent(QPaintEvent*) {
         m_t.start(33);
 
     QPainter p(this);
+    if (g_npsxFlip) { p.translate(width(), height()); p.rotate(180); }
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setRenderHint(QPainter::SmoothPixmapTransform, !m_drag && !s_scrub);
     p.fillRect(rect(), Qt::black);
@@ -160,7 +162,7 @@ void CoverFlow::paintEvent(QPaintEvent*) {
 
 void CoverFlow::keyPressEvent(QKeyEvent* e) {
     int n = m_games.size();
-    switch (e->key()) {
+    switch (npsxFlipKey(e->key())) {
     case Qt::Key_Left:
         if (n) { m_target = qMax((qreal)0, (qreal)(floor(m_target + 0.5) - 1)); m_t.start(33); }
         break;
@@ -170,11 +172,13 @@ void CoverFlow::keyPressEvent(QKeyEvent* e) {
     case Qt::Key_Return:
     case Qt::Key_Enter:
     case Qt::Key_Select:
+    case Qt::Key_Context1:      // softkey kiri (S60v3)
         m_t.stop();
         if (n) emit launch(m_games[qBound(0, (int)floor(m_target + 0.5), n - 1)].path);
         break;
     case Qt::Key_Backspace:
     case Qt::Key_Escape:
+    case Qt::Key_Context2:      // softkey kanan (S60v3)
         m_t.stop();
         emit quitRequested();
         break;
@@ -184,16 +188,16 @@ void CoverFlow::keyPressEvent(QKeyEvent* e) {
 }
 
 void CoverFlow::mousePressEvent(QMouseEvent* e) {
-    m_press = e->pos();
+    m_press = npsxFlipPt(e->pos(), this);
     m_pressPos = m_target;
     m_drag = false;
 
     int touchW = 240;
     QRect scrubZone((width() - touchW) / 2, height() - 36, touchW, 36);
-    if (!m_games.isEmpty() && scrubZone.contains(e->pos())) {
+    if (!m_games.isEmpty() && scrubZone.contains(npsxFlipPt(e->pos(), this))) {
         s_scrub = true;
         int trackW = 160;
-        qreal ratio = (qreal)(e->pos().x() - (width() - trackW) / 2) / (qreal)trackW;
+        qreal ratio = (qreal)(npsxFlipPt(e->pos(), this).x() - (width() - trackW) / 2) / (qreal)trackW;
         m_pos = m_target = qBound((qreal)0, (qreal)(ratio * (m_games.size() - 1)), (qreal)m_games.size() - 1);
         update();
     }
@@ -202,13 +206,13 @@ void CoverFlow::mousePressEvent(QMouseEvent* e) {
 void CoverFlow::mouseMoveEvent(QMouseEvent* e) {
     if (s_scrub && !m_games.isEmpty()) {
         int trackW = 160;
-        qreal ratio = (qreal)(e->pos().x() - (width() - trackW) / 2) / (qreal)trackW;
+        qreal ratio = (qreal)(npsxFlipPt(e->pos(), this).x() - (width() - trackW) / 2) / (qreal)trackW;
         m_pos = m_target = qBound((qreal)0, (qreal)(ratio * (m_games.size() - 1)), (qreal)m_games.size() - 1);
         update();
         return;
     }
 
-    int dx = e->pos().x() - m_press.x();
+    int dx = npsxFlipPt(e->pos(), this).x() - m_press.x();
     if (abs(dx) > 12) m_drag = true;
     if (m_drag && !m_games.isEmpty()) {
         int cs = qMin((int)(height() * 0.67), (int)(width() * 0.50));
@@ -228,7 +232,7 @@ void CoverFlow::mouseReleaseEvent(QMouseEvent* e) {
         return;
     }
 
-    if (exitRect().adjusted(-8, -8, 8, 8).contains(e->pos()) && !m_drag) {
+    if (exitRect().adjusted(-8, -8, 8, 8).contains(npsxFlipPt(e->pos(), this)) && !m_drag) {
         m_t.stop();
         emit quitRequested();
         return;
@@ -243,11 +247,11 @@ void CoverFlow::mouseReleaseEvent(QMouseEvent* e) {
     int cs = qMin((int)(height() * 0.67), (int)(width() * 0.50));
     int cx = width() / 2;
 
-    if (qAbs(e->pos().x() - cx) < cs / 2) {
+    if (qAbs(npsxFlipPt(e->pos(), this).x() - cx) < cs / 2) {
         m_t.stop();
         emit launch(m_games[cur].path);
     } else {
-        m_target = qBound((qreal)0, (qreal)(cur + (e->pos().x() > cx ? 1 : -1)), (qreal)m_games.size() - 1);
+        m_target = qBound((qreal)0, (qreal)(cur + (npsxFlipPt(e->pos(), this).x() > cx ? 1 : -1)), (qreal)m_games.size() - 1);
         m_t.start(33);
     }
 }

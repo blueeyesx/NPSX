@@ -3,6 +3,7 @@
 #include "coverflow.h"
 #include "emuwidget.h"
 #include "library.h"
+#include "orient.h"
 #ifdef SYMBIAN_BUILD
 #include <QSymbianEvent>
 #include <w32std.h>
@@ -19,6 +20,7 @@ public:
                 const TKeyEvent* ke = we->Key();
                 EmuWidget::nativeKey((int)we->Type(), ke ? ke->iScanCode : -1, ke ? ke->iRepeats : 0);
             }
+#ifndef NPSX_S60V3
             if (we && we->Type() == EEventPointer) {
                 TPointerEvent* pe = we->Pointer();
                 int num = 0;
@@ -30,6 +32,7 @@ public:
                 else if (pe->iType == TPointerEvent::EButton1Up) kind = 2;
                 if (kind >= 0) EmuWidget::nativePointer(num, kind, pe->iPosition.iX, pe->iPosition.iY);
             }
+#endif
         }
         return false;
     }
@@ -62,11 +65,13 @@ int main(int argc, char** argv) {
     a.setApplicationName("NPSX"); a.setOrganizationName("NRetro");
     Shell s;
 #ifdef SYMBIAN_BUILD
-    s.setAttribute(Qt::WA_LockLandscapeOrientation, true);
+    npsxApplyOrientation(&s, npsxLoadOrientation());   // Menu > Video > Orientasi
     // Jendela utama HARUS menerima event sentuh sebelum dibuat/ditampilkan, supaya Qt mendaftarkan
     // multitouch (advanced pointers) di window server. Kalau baru diaktifkan setelah jendela tampil,
     // hanya jari pertama yang sampai (sama seperti gpSP4Cute yang memasangnya di jendela utamanya).
+#ifndef NPSX_S60V3
     s.setAttribute(Qt::WA_AcceptTouchEvents);
+#endif
     s.showFullScreen();
 #else
     s.resize(640, 360); s.show();

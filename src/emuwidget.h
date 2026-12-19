@@ -47,7 +47,7 @@ private:
     int m_waitAct;                  // >=0: menunggu penekanan tombol fisik untuk aksi ini
     QMap<int, unsigned> m_keymap;   // kode tombol fisik -> id joypad
     // Setelan (disimpan lewat QSettings)
-    bool m_light, m_blend, m_fastGpu, m_showFps, m_showLog, m_bootlogo, m_stretch; int m_skip; bool m_autoSkip, m_noBlend, m_simpleSnd; int m_slot, m_view, m_vol;
+    bool m_light, m_blend, m_fastGpu, m_showFps, m_showLog, m_bootlogo, m_stretch; int m_skip; bool m_autoSkip, m_noBlend, m_simpleSnd; int m_slot, m_view, m_vol, m_orient;
     int m_filter;                   // filter video (FLT_*)
     QImage m_fimg; quint32 m_fimgFc; int m_fimgEff; QSize m_fimgSrc, m_fimgTgt;   // cache hasil filter
     int m_padSize, m_padOpIdx;      // ukuran & transparansi tombol layar
@@ -88,6 +88,7 @@ private:
     QRect targetRect(const QImage& f) const;
     const QImage* filtered(const QImage& f, const QSize& tsz, bool& smooth);
     void stepFilter(int dir);
+    void stepOrient(int dir);
     // editor posisi tombol
     void beginEdit(); void endEdit(); void clampGroup(int g);
     QRect editDoneRect() const; QRect editResetRect() const;
