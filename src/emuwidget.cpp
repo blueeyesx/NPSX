@@ -281,7 +281,7 @@ void EmuWidget::applySettings() {
     c.setVolume(m_vol);
     npsx_audio_set_stretch(m_stretch ? 1 : 0);
     c.setCpuClock(c.cpuClock());
-    c.setRgb16(m_view <= 1 || m_view == 3 || m_view == 5);
+    c.setRgb16(m_view <= 1 || m_view == 3);
     c.setNative(m_view >= 3 || gpu);                // GPU: core cukup memberi frame asli (320x240), GPU yang memperbesar
     c.setBilinear(m_view == 2);
     c.setFull32(false);   // jalur 640x480 32-bit buatan sendiri terbukti lebih lambat dari Qt di E6                        // 4:3: hindari konversi ulang oleh Qt
@@ -1027,6 +1027,8 @@ QRect EmuWidget::targetRect(const QImage& f) const {
     return QRect(QPoint((width() - sz.width()) / 2, (height() - sz.height()) / 2), sz);
 }
 
+static bool g_glLog = false;   // catat tahap gambar GPU pada 3 gambar pertama (diagnosis crash)
+
 void EmuWidget::paintEvent(QPaintEvent*) {
     QPainter p(this);
     paintScene(p, false);
@@ -1048,8 +1050,14 @@ void EmuWidget::glPaint(QPaintDevice* dev) {
         npsx_log("GPU paint engine = %d (%s)", (int)p.paintEngine()->type(),
                  p.paintEngine()->type() == QPaintEngine::OpenGL2 ? "OpenGL ES 2.0" : "OpenGL ES 1.x");
     }
+    static int pn = 0;
+    g_glLog = (pn < 3); ++pn;
+    if (g_glLog) npsx_log("GL gambar #%d: mulai", pn);
     paintScene(p, true);
+    if (g_glLog) npsx_log("GL gambar #%d: end/swap", pn);
     p.end();
+    if (g_glLog) npsx_log("GL gambar #%d: selesai", pn);
+    g_glLog = false;
     if (m_gpuGuard) {                                  // gambar pertama sukses: lepas penanda crash
         m_gpuGuard = false;
         QSettings s("NRetro", "NPSX"); s.remove("gpuguard"); s.sync();
@@ -1107,10 +1115,14 @@ void EmuWidget::paintScene(QPainter& p, bool gl) {
         }
         bool smooth = false;
         const QImage* img = filtered(f, r.size(), smooth);
-        if (gl) {   // GPU: gambar dikirim sebagai tekstur, GPU yang memperbesar (bilinear untuk mode Bilinear / filter halus)
+        if (gl) {   // GPU: gambar dikirim sebagai tekstur, GPU yang memperbesar (bilinear bila Filter GPU = Bilinear)
+            QImage conv; const QImage* gi = img;
+            if (img->format() != QImage::Format_RGB32) { conv = img->convertToFormat(QImage::Format_RGB32); gi = &conv; }   // tekstur selalu RGB32
+            if (g_glLog) npsx_log("GL tahap: video %dx%d", gi->width(), gi->height());
             p.setRenderHint(QPainter::SmoothPixmapTransform, smooth || m_glBilinear);
-            p.drawImage(r, *img);
+            p.drawImage(r, *gi);
             p.setRenderHint(QPainter::SmoothPixmapTransform, false);
+            if (g_glLog) npsx_log("GL tahap: video selesai");
         } else if (img->format() == QImage::Format_RGB16) {
             if (m_noBlend) p.setCompositionMode(QPainter::CompositionMode_Source);   // salin langsung
             p.drawImage(r, *img);
@@ -1153,6 +1165,23 @@ void EmuWidget::paintScene(QPainter& p, bool gl) {
         p.drawPixmap(6, 6, m_pmFps);
     }
 
+    if (g_glLog) npsx_log("GL tahap: tombol selesai");
+    if (gl) {
+        // Teks, rounded rect, dan menu digambar di gambar raster biasa lalu dikirim ke GPU sebagai satu tekstur
+        // (menghindari jalur teks/path paint engine OpenGL ES yang tidak stabil di Symbian).
+        if (m_showLog || m_editing || m_menuOpen) {
+            QImage ov(size(), QImage::Format_ARGB32_Premultiplied);
+            ov.fill(0);
+            { QPainter q(&ov); paintOverlay(q); }
+            p.drawImage(0, 0, ov);
+        }
+        if (g_glLog) npsx_log("GL tahap: overlay selesai");
+    } else {
+        paintOverlay(p);
+    }
+}
+
+void EmuWidget::paintOverlay(QPainter& p) {
     if (m_showLog) {   // Tampilkan log (diagnostik sentuhan), diatur di menu CPU
         QString dbg = QString("jari:%1 max:%2 tch:%3 mouse:%4 btn:%5 trk:%6")
             .arg(m_dbgPts).arg(m_dbgMaxPts).arg(m_dbgTouchEv).arg(m_dbgMouseEv)

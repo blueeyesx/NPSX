@@ -91,6 +91,7 @@ private:
     void togglePad(); void navStep(int key);
     // GPU OpenGL ES: gambar game dikirim sebagai tekstur, GPU yang memperbesar (bilinear). Menu CPU > GPU OpenGL ES.
     void paintScene(QPainter& p, bool gl);     // seluruh gambar layar (dipakai jalur CPU & jalur GPU)
+    void paintOverlay(QPainter& p);            // FPS/log/editor/menu (teks & bentuk): selalu lewat raster, bukan GPU
     void glPaint(QPaintDevice* dev);           // dipanggil GlSurface::paintEvent
     void refresh();                            // minta gambar ulang (ke permukaan GPU bila aktif)
     void syncGl();                             // buat / hapus permukaan GPU sesuai mode tampilan OpenGL ES
