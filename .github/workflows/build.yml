@@ -49,7 +49,7 @@ jobs:
           path: |
             core/libpcsx_rearmed_libretro_symbian.a
             core/include/libretro.h
-          key: pcsx-rearmed-arm11-v2-${{ hashFiles('.git/modules/**/HEAD', 'vendor/pcsx_rearmed/.git', 'vendor/pcsx_rearmed/Makefile.libretro', 'patches/symbian-platform.patch.txt', 'patches/dynarec/patch_dynarec.py') }}
+          key: pcsx-rearmed-arm11-v3-${{ hashFiles('.git/modules/**/HEAD', 'vendor/pcsx_rearmed/.git', 'vendor/pcsx_rearmed/Makefile.libretro', 'patches/symbian-platform.patch.txt', 'patches/dynarec/patch_dynarec.py', 'patches/sio/patch_sio.py') }}
 
       - name: Download and extract Qt SDK 1.2.1 natively
         if: steps.cache-qtsdk.outputs.cache-hit != 'true'
@@ -244,6 +244,13 @@ jobs:
           $ErrorActionPreference = "Stop"
           python patches/dynarec/patch_dynarec.py vendor/pcsx_rearmed
           if ($LASTEXITCODE -ne 0) { throw "patch_dynarec.py gagal" }
+
+      - name: Patch SIO timing (pad ikut CPU Clock PSX)
+        if: steps.cache-core.outputs.cache-hit != 'true'
+        run: |
+          $ErrorActionPreference = "Stop"
+          python patches/sio/patch_sio.py vendor/pcsx_rearmed
+          if ($LASTEXITCODE -ne 0) { throw "patch_sio.py gagal" }
 
       - name: Patch C++ sources for GCC 4.6 (designated initializers)
         if: steps.cache-core.outputs.cache-hit != 'true'
