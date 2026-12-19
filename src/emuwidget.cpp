@@ -406,7 +406,7 @@ void EmuWidget::applySettings() {
     c.setVolume(m_vol);
     npsx_audio_set_stretch(m_stretch ? 1 : 0);
     c.setCpuClock(c.cpuClock());
-    c.setRgb16(m_view <= 1 || m_view == 3);
+    c.setRgb16(m_view <= 1 || m_view == 3 || m_view == 5);   // OpenGL ES: 16-bit murni (RGB565 langsung jadi tekstur)
     c.setNative(m_view >= 3 || gpu);                // GPU: core cukup memberi frame asli (320x240), GPU yang memperbesar
     c.setBilinear(m_view == 2);
     c.setFull32(false);   // jalur 640x480 32-bit buatan sendiri terbukti lebih lambat dari Qt di E6                        // 4:3: hindari konversi ulang oleh Qt
