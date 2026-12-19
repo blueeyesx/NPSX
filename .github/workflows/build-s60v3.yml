@@ -1,6 +1,12 @@
 name: NPSX Native S60v3 (RetroSym GCCE, Avkon)
 
 on:
+  push:
+    branches:
+      - S60v3
+    paths:
+      - '.github/workflows/build-s60v3.yml'
+      - 'native/**'
   workflow_dispatch:
     inputs:
       sdk_target:
@@ -53,7 +59,7 @@ jobs:
 
       - name: Build NPSX Native Avkon for selected SDK
         env:
-          SDK_TARGET: ${{ inputs.sdk_target }}
+          SDK_TARGET: ${{ inputs.sdk_target || 'fp2' }}
         run: |
           set -euo pipefail
           if [ "$SDK_TARGET" = "fp2" ]; then
@@ -80,6 +86,6 @@ jobs:
       - name: Upload native EXE scaffold
         uses: actions/upload-artifact@v4
         with:
-          name: NPSX-Native-S60v3-${{ inputs.sdk_target }}-EXE
+          name: NPSX-Native-S60v3-${{ inputs.sdk_target || 'fp2' }}-EXE
           path: dist/
           if-no-files-found: error
