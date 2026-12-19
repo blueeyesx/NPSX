@@ -79,6 +79,9 @@ protected:
     }
     void initializeGL() {
         npsx_log("GL raw: initializeGL");
+        // Di Symbian konteks Qt belum aktif saat initializeGL dipanggil (log: current=0) sehingga semua gl* tidak berefek.
+        makeCurrent();
+        npsx_log("GL ctx: setelah makeCurrent current=%d", (int)(QGLContext::currentContext() == context()));
         {   // diagnosis konteks: apakah konteks Qt benar-benar OpenGL ES 2.0 dan sedang aktif?
             const QGLContext* cx = context();
             const QGLFormat::OpenGLVersionFlags vf = QGLFormat::openGLVersionFlags();
@@ -133,6 +136,7 @@ protected:
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     }
     void paintGL() {
+        if (QGLContext::currentContext() != context()) makeCurrent();   // jaga-jaga: konteks harus aktif sebelum gl*
         if (!m_ok) {   // OpenGL ES 2.0 langsung tidak berfungsi di perangkat ini: kembali ke mode CPU (layar + tombol sentuh tampil lagi)
             if (!m_failSent) {
                 m_failSent = true;
