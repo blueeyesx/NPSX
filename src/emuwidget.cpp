@@ -63,7 +63,7 @@ class GlSurface : public QGLWidget {
 public:
     #ifdef NPSX_EGL
     GlSurface(EmuWidget* emu, const QGLFormat&) : QWidget(emu), m_emu(emu) {
-        m_dpy = EGL_NO_DISPLAY; m_surf = EGL_NO_SURFACE; m_ctx = EGL_NO_CONTEXT; m_cfg = 0; m_sw = m_sh = 0; m_glInit = false; m_bound = false; m_bindFailed = false; m_swaps = 0; m_rebuilds = 0; m_good = 0; m_retry = false;
+        m_dpy = EGL_NO_DISPLAY; m_surf = EGL_NO_SURFACE; m_ctx = EGL_NO_CONTEXT; m_cfg = 0; m_sw = m_sh = 0; m_glInit = false; m_bound = false; m_bindFailed = false; m_swaps = 0; m_rebuilds = 0; m_good = 0; m_retry = false; m_shared = false;
         setAttribute(Qt::WA_NativeWindow); setAttribute(Qt::WA_PaintOnScreen); setAttribute(Qt::WA_NoSystemBackground);
         setAttribute(Qt::WA_OpaquePaintEvent);
 #else
@@ -143,10 +143,16 @@ protected:
     }
     bool ensureEgl() {
         if (m_dpy == EGL_NO_DISPLAY) {
+            EGLint cid = 0;
+            if (g_eglCtx != EGL_NO_CONTEXT && !eglQueryContext(g_eglDpy, g_eglCtx, EGL_CONFIG_ID, &cid)) {
+                npsx_log("EGL: konteks lama sudah mati, dibuang");
+                g_eglDpy = EGL_NO_DISPLAY; g_eglCtx = EGL_NO_CONTEXT; g_eglCfg = 0;
+            }
             if (g_eglCtx != EGL_NO_CONTEXT) {
-                m_dpy = g_eglDpy; m_cfg = g_eglCfg; m_ctx = g_eglCtx;
+                m_dpy = g_eglDpy; m_cfg = g_eglCfg; m_ctx = g_eglCtx; m_shared = true;
                 npsx_log("EGL: memakai konteks yang sudah ada");
             } else {
+                m_shared = false;
                 m_dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
                 EGLint maj = 0, mnr = 0;
                 if (m_dpy == EGL_NO_DISPLAY || !eglInitialize(m_dpy, &maj, &mnr)) { npsx_log("EGL: display/initialize gagal err=0x%x", (unsigned)eglGetError()); m_dpy = EGL_NO_DISPLAY; return false; }
@@ -189,7 +195,14 @@ protected:
             }
             m_bound = true;
         }
-        if (!m_glInit) { m_glInit = true; initializeGL(); }
+        if (!m_glInit) {
+            m_glInit = true; initializeGL();
+            // Konteks bekas pakai kelihatan "aktif" tapi semua panggilan GL mati (shader gagal, vendor kosong): buat konteks baru.
+            if (!m_ok && m_shared && recoverEgl("konteks lama mati", 0)) {
+                m_retry = true; QTimer::singleShot(30, this, SLOT(update()));
+                return false;
+            }
+        }
         return true;
     }
     void paintEvent(QPaintEvent*) {
@@ -371,7 +384,7 @@ protected:
 private:
     EmuWidget* m_emu;
 #ifdef NPSX_EGL
-    EGLDisplay m_dpy; EGLSurface m_surf; EGLContext m_ctx; EGLConfig m_cfg; int m_sw, m_sh; bool m_glInit, m_bound, m_bindFailed; int m_swaps, m_rebuilds, m_good; bool m_retry;
+    EGLDisplay m_dpy; EGLSurface m_surf; EGLContext m_ctx; EGLConfig m_cfg; int m_sw, m_sh; bool m_glInit, m_bound, m_bindFailed; int m_swaps, m_rebuilds, m_good; bool m_retry, m_shared;
 #endif
 #ifdef NPSX_GLRAW
     GLuint m_prog, m_texV, m_texU; GLint m_uTex, m_uSwap, m_uOpq; bool m_ok, m_failSent;
