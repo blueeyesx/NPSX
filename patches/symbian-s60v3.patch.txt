@@ -1,0 +1,29 @@
+# Tambahkan blok ini di Makefile.libretro, tepat SEBELUM baris "# Xbox 360" (setelah blok platform=symbian).
+# Target S60 3rd Edition FP1/FP2 (N95 8GB, N82, N86, E72, C5): ARM1136/ARM1176, ARMv6, tanpa NEON, tanpa mmap.
+# -march=armv6 (tanpa 'k') + float soft: aman di ARM1136 awal (OMAP2420) maupun ARM1176.
+# Build: make -f Makefile.libretro platform=symbian_s60v3 SYMBIAN_SDK=... NPSX_COMPAT=...
+# Hasil : pcsx_rearmed_libretro_symbian_s60v3.a  (dipasang sebagai pcsx_rearmed_libretro_symbian.lib)
+
+else ifeq ($(platform), symbian_s60v3)
+	TARGET := $(TARGET_NAME)_libretro_symbian.a
+	SYMBIAN_SDK ?= C:/Symbian/S60_3rd_FP2_SDK
+	NPSX_COMPAT ?= $(CURDIR)/../../patches/compat
+	CFLAGS += -I$(NPSX_COMPAT)
+	CFLAGS += -isystem $(SYMBIAN_SDK)/epoc32/include/stdapis
+	CFLAGS += -isystem $(SYMBIAN_SDK)/epoc32/include
+	CFLAGS += -include $(NPSX_COMPAT)/symbian_prefix.h
+	CFLAGS += $(SYMBIAN_EXTRA_INC)
+	CFLAGS += -D__SYMBIAN32__ -D__GCCE__ -D__EPOC32__ -D__MARM__ -D__EABI__ -D__MARM_ARMV5__ -D__MARM_INTERWORK__
+	CFLAGS += -DARM11 -DNO_DYLIB -DHAVE_UNISTD_H -DNPSX_S60V3
+	CFLAGS += -O3 -march=armv6 -mtune=arm1136jf-s -mfloat-abi=soft -marm -mthumb-interwork
+	CFLAGS += -fno-strict-aliasing -fomit-frame-pointer -Wno-format
+	BUILTIN_GPU = unai
+	DYNAREC = ari64
+	ARCH = arm
+	PARTIAL_LINKING = 1
+	NO_POSIX_MEMALIGN := 1
+	NO_MMAP := 1
+	HAVE_PHYSICAL_CDROM = 0
+	HAVE_NEON_ASM = 0
+	NDRC_THREAD := 0
+
