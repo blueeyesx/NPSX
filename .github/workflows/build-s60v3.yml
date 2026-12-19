@@ -1,16 +1,22 @@
-name: NPSX Native S60v3 scaffold build
+name: NPSX Native S60v3 (Avkon, no Qt)
 
 on:
   workflow_dispatch:
-
-env:
-  S60V3_SDK_URL: ${{ vars.S60V3_SDK_URL }}
-  GCCE_URL: ${{ vars.GCCE_URL || 'https://github.com/blueeyesx/SDK-Symbian-3-Anna-And-Belle/releases/download/gcce4.6.3/arm-2012.03-42-arm-none-symbianelf-i686-mingw32.1.tar.bz2' }}
+    inputs:
+      sdk_target:
+        description: S60 SDK target
+        required: true
+        type: choice
+        default: fp2
+        options:
+          - fp2
+          - fp1
+          - pre-fp1
 
 jobs:
   native-scaffold:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     defaults:
       run:
         shell: pwsh
@@ -20,47 +26,61 @@ jobs:
           submodules: false
           fetch-depth: 1
 
-      - name: Validate SDK variable
+      - name: Download selected private SDK assets
+        env:
+          SDK_REPO_TOKEN: ${{ secrets.SDK_REPO_TOKEN }}
+          SDK_TARGET: ${{ inputs.sdk_target }}
         run: |
-          if (-not $env:S60V3_SDK_URL) {
-            throw "Set repository variable S60V3_SDK_URL to a preinstalled S60 3rd Edition SDK archive. Qt is not required."
+          $ErrorActionPreference = "Stop"
+          if (-not $env:SDK_REPO_TOKEN) { throw "Add SDK_REPO_TOKEN secret with read access to blueeyesx/SDK-Symbian-S60." }
+          switch ($env:SDK_TARGET) {
+            "fp2" { $sdkAsset = "799556477"; $sdkName = "S60v3.2_SDK_Portable.zip" }
+            "fp1" { $sdkAsset = "799525230"; $sdkName = "S60v3.1_SDK_Portable.zip" }
+            "pre-fp1" { $sdkAsset = "799716320"; $sdkName = "S60v3.0_SDK_Portable.zip" }
+            default { throw "Unsupported SDK target" }
           }
+          $headers = @{ Authorization = "Bearer $env:SDK_REPO_TOKEN"; Accept = "application/octet-stream"; "X-GitHub-Api-Version" = "2022-11-28" }
+          Invoke-WebRequest -Headers $headers -Uri "https://api.github.com/repos/blueeyesx/SDK-Symbian-S60/releases/assets/$sdkAsset" -OutFile "$env:RUNNER_TEMP\$sdkName"
+          Invoke-WebRequest -Headers $headers -Uri "https://api.github.com/repos/blueeyesx/SDK-Symbian-S60/releases/assets/793549027" -OutFile "$env:RUNNER_TEMP\GCCE_Portable.zip"
+          Invoke-WebRequest -Headers $headers -Uri "https://api.github.com/repos/blueeyesx/SDK-Symbian-S60/releases/assets/793549021" -OutFile "$env:RUNNER_TEMP\Perl_Portable.zip"
+          New-Item -ItemType Directory -Force C:\Symbian\NPSXSDK, C:\GCCE, C:\Perl | Out-Null
+          Expand-Archive -Force "$env:RUNNER_TEMP\$sdkName" C:\Symbian\NPSXSDK
+          Expand-Archive -Force "$env:RUNNER_TEMP\GCCE_Portable.zip" C:\GCCE
+          Expand-Archive -Force "$env:RUNNER_TEMP\Perl_Portable.zip" C:\Perl
 
-      - name: Install S60 SDK and GCCE
+      - name: Configure SDK environment and build native Avkon EXE
+        env:
+          SDK_TARGET: ${{ inputs.sdk_target }}
         run: |
           $ErrorActionPreference = "Stop"
-          Invoke-WebRequest -Uri $env:S60V3_SDK_URL -OutFile "$env:RUNNER_TEMP\s60sdk.7z"
-          New-Item -ItemType Directory -Force C:\S60SDK | Out-Null
-          & 7z x -y "-oC:\S60SDK" "$env:RUNNER_TEMP\s60sdk.7z" | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "SDK extraction failed" }
-          Invoke-WebRequest -Uri $env:GCCE_URL -OutFile "$env:RUNNER_TEMP\gcce.tar.bz2"
-          New-Item -ItemType Directory -Force C:\GCCE | Out-Null
-          tar -xjf "$env:RUNNER_TEMP\gcce.tar.bz2" -C C:\GCCE
-          if ($LASTEXITCODE -ne 0) { throw "GCCE extraction failed" }
-
-      - name: Build native Avkon executable (no Qt)
-        run: |
-          $ErrorActionPreference = "Stop"
-          $env:EPOCROOT = "\\S60SDK\\"
+          $sdkEnv = Get-ChildItem C:\Symbian\NPSXSDK -Recurse -File -Filter set_env.bat | Select-Object -First 1
+          if (-not $sdkEnv) { throw "set_env.bat not found in selected SDK archive" }
+          $sdkRoot = $sdkEnv.Directory.FullName
+          $epoc = Join-Path $sdkRoot "epoc32"
+          if (-not (Test-Path $epoc)) { throw "SDK epoc32 directory not found beside set_env.bat" }
+          $perlExe = Get-ChildItem C:\Perl -Recurse -File -Filter perl.exe | Select-Object -First 1
           $gcc = Get-ChildItem C:\GCCE -Recurse -File -Filter arm-none-symbianelf-gcc.exe | Select-Object -First 1
-          if (-not $gcc) { throw "GCCE compiler not found" }
-          $env:PATH = "C:\S60SDK\bin;C:\S60SDK\epoc32\tools;$($gcc.DirectoryName);$env:PATH"
+          if (-not $perlExe) { throw "Portable Perl executable not found" }
+          if (-not $gcc) { throw "GCCE 3.4.3 compiler not found" }
+          $env:EPOCROOT = "$sdkRoot\"
+          $env:PATH = "$($perlExe.DirectoryName);$($gcc.DirectoryName);$epoc\tools;$env:PATH"
           Push-Location native\group
           try {
-            cmd /c bldmake.bat bldfiles
+            $cmd = 'call "' + $sdkEnv.FullName + '" && bldmake bldfiles'
+            cmd /c $cmd
             if ($LASTEXITCODE -ne 0) { throw "bldmake failed" }
-            cmd /c abld.bat build gcce urel
+            $cmd = 'call "' + $sdkEnv.FullName + '" && abld build gcce urel'
+            cmd /c $cmd
             if ($LASTEXITCODE -ne 0) { throw "abld build gcce urel failed" }
-          } finally {
-            Pop-Location
-          }
-          $exe = Get-ChildItem C:\S60SDK\epoc32\release -Recurse -File -Filter NPSX.exe | Select-Object -First 1
+          } finally { Pop-Location }
+          $exe = Get-ChildItem $epoc\release -Recurse -File -Filter NPSX.exe | Select-Object -First 1
           if (-not $exe) { throw "NPSX.exe not produced" }
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item $exe.FullName dist\NPSX.exe -Force
+          "Built SDK target: $env:SDK_TARGET" | Out-File dist\BUILD_TARGET.txt
 
       - uses: actions/upload-artifact@v4
         with:
-          name: NPSX-Native-S60v3-EXE-Scaffold
-          path: dist\NPSX.exe
+          name: NPSX-Native-S60v3-${{ inputs.sdk_target }}-EXE-Scaffold
+          path: dist\
           if-no-files-found: error
