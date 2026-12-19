@@ -46,8 +46,10 @@ void CNpsxView::Draw(const TRect&) const
                 r.iTl.iX + (r.Width()*3)/4, r.iTl.iY + (r.Height()*3)/4);
     gc.DrawRect(cover);
     gc.SetPenColor(KRgbWhite);
-    gc.DrawText(_L("Native S60v3 frontend"), TPoint(cover.iTl.iX + 8, cover.iTl.iBr.iY - 12));
-    gc.DrawText(_L("UI port foundation - game library pending"), TPoint(r.iTl.iX + 12, r.iBr.iY - 18));
+    gc.DrawText(_L("Native S60v3 frontend"),
+                TPoint(cover.iTl.iX + 8, cover.iBr.iY - 12));
+    gc.DrawText(_L("Game library port pending"),
+                TPoint(r.iTl.iX + 12, r.iBr.iY - 18));
     }
 
 void CNpsxView::HandlePointerEventL(const TPointerEvent& aEvent)
@@ -56,6 +58,7 @@ void CNpsxView::HandlePointerEventL(const TPointerEvent& aEvent)
         DrawNow();
     }
 
-void CNpsxView::HandleKeyEventL(const TKeyEvent&, TEventCode)
+TKeyResponse CNpsxView::OfferKeyEventL(const TKeyEvent&, TEventCode)
     {
+    return EKeyWasNotConsumed;
     }
