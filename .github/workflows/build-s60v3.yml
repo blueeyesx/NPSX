@@ -1,4 +1,4 @@
-name: NPSX Native S60v3 (Avkon, no Qt)
+name: NPSX Native S60v3 (RetroSym GCCE, Avkon)
 
 on:
   workflow_dispatch:
@@ -11,76 +11,75 @@ on:
         options:
           - fp2
           - fp1
-          - pre-fp1
 
 jobs:
   native-scaffold:
-    runs-on: windows-latest
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: pwsh
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      DEBIAN_FRONTEND: noninteractive
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout NPSX branch
+        uses: actions/checkout@v4
         with:
+          ref: S60v3
           submodules: false
           fetch-depth: 1
 
-      - name: Download selected private SDK assets
-        env:
-          SDK_REPO_TOKEN: ${{ secrets.SDK_REPO_TOKEN }}
-          SDK_TARGET: ${{ inputs.sdk_target }}
-        run: |
-          $ErrorActionPreference = "Stop"
-          if (-not $env:SDK_REPO_TOKEN) { throw "Add SDK_REPO_TOKEN secret with read access to blueeyesx/SDK-Symbian-S60." }
-          switch ($env:SDK_TARGET) {
-            "fp2" { $sdkAsset = "799556477"; $sdkName = "S60v3.2_SDK_Portable.zip" }
-            "fp1" { $sdkAsset = "799525230"; $sdkName = "S60v3.1_SDK_Portable.zip" }
-            "pre-fp1" { $sdkAsset = "799716320"; $sdkName = "S60v3.0_SDK_Portable.zip" }
-            default { throw "Unsupported SDK target" }
-          }
-          $headers = @{ Authorization = "Bearer $env:SDK_REPO_TOKEN"; Accept = "application/octet-stream"; "X-GitHub-Api-Version" = "2022-11-28" }
-          Invoke-WebRequest -Headers $headers -Uri "https://api.github.com/repos/blueeyesx/SDK-Symbian-S60/releases/assets/$sdkAsset" -OutFile "$env:RUNNER_TEMP\$sdkName"
-          Invoke-WebRequest -Headers $headers -Uri "https://api.github.com/repos/blueeyesx/SDK-Symbian-S60/releases/assets/793549027" -OutFile "$env:RUNNER_TEMP\GCCE_Portable.zip"
-          Invoke-WebRequest -Headers $headers -Uri "https://api.github.com/repos/blueeyesx/SDK-Symbian-S60/releases/assets/793549021" -OutFile "$env:RUNNER_TEMP\Perl_Portable.zip"
-          New-Item -ItemType Directory -Force C:\Symbian\NPSXSDK, C:\GCCE, C:\Perl | Out-Null
-          Expand-Archive -Force "$env:RUNNER_TEMP\$sdkName" C:\Symbian\NPSXSDK
-          Expand-Archive -Force "$env:RUNNER_TEMP\GCCE_Portable.zip" C:\GCCE
-          Expand-Archive -Force "$env:RUNNER_TEMP\Perl_Portable.zip" C:\Perl
-
-      - name: Configure SDK environment and build native Avkon EXE
-        env:
-          SDK_TARGET: ${{ inputs.sdk_target }}
-        run: |
-          $ErrorActionPreference = "Stop"
-          $sdkEnv = Get-ChildItem C:\Symbian\NPSXSDK -Recurse -File -Filter set_env.bat | Select-Object -First 1
-          if (-not $sdkEnv) { throw "set_env.bat not found in selected SDK archive" }
-          $sdkRoot = $sdkEnv.Directory.FullName
-          $epoc = Join-Path $sdkRoot "epoc32"
-          if (-not (Test-Path $epoc)) { throw "SDK epoc32 directory not found beside set_env.bat" }
-          $perlExe = Get-ChildItem C:\Perl -Recurse -File -Filter perl.exe | Select-Object -First 1
-          $gcc = Get-ChildItem C:\GCCE -Recurse -File -Filter arm-none-symbianelf-gcc.exe | Select-Object -First 1
-          if (-not $perlExe) { throw "Portable Perl executable not found" }
-          if (-not $gcc) { throw "GCCE 3.4.3 compiler not found" }
-          $env:EPOCROOT = "$sdkRoot\"
-          $env:PATH = "$($perlExe.DirectoryName);$($gcc.DirectoryName);$epoc\tools;$env:PATH"
-          Push-Location native\group
-          try {
-            $cmd = 'call "' + $sdkEnv.FullName + '" && bldmake bldfiles'
-            cmd /c $cmd
-            if ($LASTEXITCODE -ne 0) { throw "bldmake failed" }
-            $cmd = 'call "' + $sdkEnv.FullName + '" && abld build gcce urel'
-            cmd /c $cmd
-            if ($LASTEXITCODE -ne 0) { throw "abld build gcce urel failed" }
-          } finally { Pop-Location }
-          $exe = Get-ChildItem $epoc\release -Recurse -File -Filter NPSX.exe | Select-Object -First 1
-          if (-not $exe) { throw "NPSX.exe not produced" }
-          New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item $exe.FullName dist\NPSX.exe -Force
-          "Built SDK target: $env:SDK_TARGET" | Out-File dist\BUILD_TARGET.txt
-
-      - uses: actions/upload-artifact@v4
+      - name: Checkout RetroSym S60v3 toolchain
+        uses: actions/checkout@v4
         with:
-          name: NPSX-Native-S60v3-${{ inputs.sdk_target }}-EXE-Scaffold
-          path: dist\
+          repository: RetroSym/symbian-s60v3-toolchain
+          ref: main
+          path: .toolchain
+
+      - name: Install Linux host dependencies
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential gcc g++ make perl flex bison zlib1g-dev \
+            unshield unzip curl ca-certificates libc6:i386 lib32stdc++6
+          sudo apt-get clean
+
+      - name: Build RetroSym toolchain and SDKs
+        working-directory: .toolchain
+        run: |
+          sh ./setup.sh
+          test -x csl-gcc/bin/arm-none-symbianelf-gcc
+          test -x gnupoc-bin/abld
+          test -d s60_32/epoc32
+          test -d s60_31/epoc32
+
+      - name: Build NPSX Native Avkon for selected SDK
+        env:
+          SDK_TARGET: ${{ inputs.sdk_target }}
+        run: |
+          set -euo pipefail
+          if [ "$SDK_TARGET" = "fp2" ]; then
+            source "$GITHUB_WORKSPACE/.toolchain/env.sh"
+          elif [ "$SDK_TARGET" = "fp1" ]; then
+            source "$GITHUB_WORKSPACE/.toolchain/env-fp1.sh"
+          else
+            echo "Unsupported SDK target: $SDK_TARGET"
+            exit 1
+          fi
+
+          echo "SDK target: $SDK_TARGET"
+          echo "EPOCROOT=$EPOCROOT"
+          cd "$GITHUB_WORKSPACE/native/group"
+          bldmake bldfiles
+          abld build gcce urel
+
+          EXE="$EPOCROOT/epoc32/release/gcce/urel/NPSX.exe"
+          test -f "$EXE"
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp "$EXE" "$GITHUB_WORKSPACE/dist/NPSX.exe"
+          printf 'SDK=%s\nTOOLCHAIN=RetroSym GCCE 3.4.3\nFRONTEND=Native Avkon scaffold\n' "$SDK_TARGET" > "$GITHUB_WORKSPACE/dist/BUILD_INFO.txt"
+
+      - name: Upload native EXE scaffold
+        uses: actions/upload-artifact@v4
+        with:
+          name: NPSX-Native-S60v3-${{ inputs.sdk_target }}-EXE
+          path: dist/
           if-no-files-found: error
