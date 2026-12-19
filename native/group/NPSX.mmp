@@ -26,10 +26,10 @@ EPOCHEAPSIZE    0x400000 0x2000000
 
 START RESOURCE NPSX.rss
 HEADER
-TARGETPATH    \\resource\\apps
+TARGETPATH    \resource\apps
 END
 
 START RESOURCE NPSX_reg.rss
 DEPENDS NPSX.rsg
-TARGETPATH    \\private\\10003a3f\\import\\apps
+TARGETPATH    \private\10003a3f\import\apps
 END
