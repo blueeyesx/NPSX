@@ -82,6 +82,19 @@ jobs:
 
           export WINEDEBUG=-all
           wine --version
+          wineboot -u
+
+          # RCOMP under Wine needs the SDK UID CRC helper in system32.
+          UIDCRC_EXE="$(find "$EPOCROOT/epoc32" -type f -iname 'uidcrc.exe' -print -quit)"
+          if [ -z "$UIDCRC_EXE" ]; then
+            echo "uidcrc.exe was not found under $EPOCROOT/epoc32"
+            exit 1
+          fi
+          WINE_SYSTEM32="$HOME/.wine/drive_c/windows/system32"
+          mkdir -p "$WINE_SYSTEM32"
+          cp "$UIDCRC_EXE" "$WINE_SYSTEM32/uidcrc.exe"
+          test -s "$WINE_SYSTEM32/uidcrc.exe"
+          echo "Installed UID CRC helper: $WINE_SYSTEM32/uidcrc.exe"
 
           echo "SDK target: $SDK_TARGET"
           echo "EPOCROOT=$EPOCROOT"
