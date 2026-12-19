@@ -1,0 +1,25 @@
+TARGET          NPSX.exe
+TARGETTYPE      exe
+UID             0x100039CE 0xE6A7C921
+TARGETPATH      \system\programs
+
+SOURCEPATH      ..\src
+SOURCE          main.cpp
+SOURCE          app.cpp
+SOURCE          document.cpp
+SOURCE          appui.cpp
+SOURCE          appview.cpp
+
+USERINCLUDE     ..
+SYSTEMINCLUDE   \epoc32\include
+
+LIBRARY         euser.lib
+LIBRARY         apparc.lib
+LIBRARY         cone.lib
+LIBRARY         eikcore.lib
+LIBRARY         avkon.lib
+LIBRARY         bafl.lib
+
+CAPABILITY      ReadUserData WriteUserData UserEnvironment
+EPOCSTACKSIZE   0x10000
+EPOCHEAPSIZE    0x400000 0x2000000
