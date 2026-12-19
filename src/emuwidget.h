@@ -97,7 +97,9 @@ private:
     void glPaint(QPaintDevice* dev);           // dipanggil GlSurface::paintEvent
     void refresh();                            // minta gambar ulang (ke permukaan GPU bila aktif)
     void syncGl();                             // buat / hapus permukaan GPU sesuai mode tampilan OpenGL ES
-    bool m_gpu, m_glBilinear, m_gpuGuard; QString m_gpuErr; GlSurface* m_gl;
+    bool m_gpu, m_glBilinear, m_gpuGuard, m_vsync; int m_glFilter, m_glScanLvl;   // m_glScanLvl: 1..5; m_glFilter: 0 Bilinear, 1 Nearest-neighbor, 2 Scanlines
+    void stepGlFilter(int dir);
+    bool scanLvlOn() const { return m_view == 5 && m_glFilter == 2; }   // Level Scanlines hanya bisa diubah bila Tampilan = OpenGL ES dan Filter GPU = Scanlines QString m_gpuErr; GlSurface* m_gl;
     QRect targetRect(const QImage& f) const;
     const QImage* filtered(const QImage& f, const QSize& tsz, bool& smooth);
     void stepFilter(int dir);
