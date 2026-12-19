@@ -22,6 +22,11 @@
 #ifdef QT_OPENGL_ES_2
 #include <GLES2/gl2.h>
 #define NPSX_GLRAW 1      // jalur OpenGL ES 2.0 langsung (tanpa paint engine Qt)
+#ifdef NPSX_EGL
+#include <EGL/egl.h>      // konteks + permukaan EGL milik sendiri (konteks QGLWidget tidak pernah aktif di Symbian)
+#endif
+#else
+#undef NPSX_EGL
 #endif
 #endif
 
@@ -47,9 +52,20 @@ static quint32 npsxSample(const QImage& im) {
 // Permukaan OpenGL ES di atas EmuWidget. Jalur utama (NPSX_GLRAW, OpenGL ES 2.0 langsung): video dan lapisan UI
 // (tombol, FPS, menu - digambar di gambar raster biasa) diunggah sebagai tekstur dan digambar sebagai dua segi empat
 // oleh GPU. Paint engine OpenGL milik Qt TIDAK dipakai (crash di Symbian). Input dilempar balik ke EmuWidget.
+#ifdef NPSX_EGL
+class GlSurface : public QWidget {
+#else
 class GlSurface : public QGLWidget {
+#endif
 public:
+    #ifdef NPSX_EGL
+    GlSurface(EmuWidget* emu, const QGLFormat&) : QWidget(emu), m_emu(emu) {
+        m_dpy = EGL_NO_DISPLAY; m_surf = EGL_NO_SURFACE; m_ctx = EGL_NO_CONTEXT; m_cfg = 0; m_sw = m_sh = 0; m_glInit = false;
+        setAttribute(Qt::WA_NativeWindow); setAttribute(Qt::WA_PaintOnScreen); setAttribute(Qt::WA_NoSystemBackground);
+        setAttribute(Qt::WA_OpaquePaintEvent);
+#else
     GlSurface(EmuWidget* emu, const QGLFormat& fmt) : QGLWidget(fmt, emu), m_emu(emu) {
+#endif
 #ifdef NPSX_GLRAW
         m_prog = 0; m_texV = 0; m_texU = 0; m_uTex = m_uSwap = m_uOpq = 0; m_ok = false; m_failSent = false;
         m_vw = m_vh = m_vfmt = 0; m_uw = m_uh = m_ufmt = 0; m_sig = 0; m_n = 0;
@@ -66,8 +82,74 @@ protected:
             return m_emu->event(e);                 // permukaan ini menutupi seluruh EmuWidget (koordinat sama)
         default: break;
         }
+        
+#ifdef NPSX_EGL
+        return QWidget::event(e);
+#else
         return QGLWidget::event(e);
+#endif
     }
+
+#ifdef NPSX_EGL
+public:
+    bool isValid() const { return true; }
+    QPaintEngine* paintEngine() const { return 0; }
+    ~GlSurface() {
+        if (m_dpy != EGL_NO_DISPLAY) {
+            eglMakeCurrent(m_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+            if (m_surf != EGL_NO_SURFACE) eglDestroySurface(m_dpy, m_surf);
+            if (m_ctx != EGL_NO_CONTEXT) eglDestroyContext(m_dpy, m_ctx);
+        }
+    }
+protected:
+    void fail() {
+        if (m_failSent) return;
+        m_failSent = true;
+        npsx_log("GL raw: tidak berfungsi, kembali ke mode CPU");
+        QMetaObject::invokeMethod(m_emu, "glFailed", Qt::QueuedConnection);
+    }
+    // Buat konteks OpenGL ES 2.0 + permukaan jendela lewat EGL langsung (permukaan dibuat ulang bila ukuran berubah).
+    bool ensureEgl() {
+        if (m_dpy == EGL_NO_DISPLAY) {
+            m_dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+            EGLint maj = 0, mnr = 0;
+            if (m_dpy == EGL_NO_DISPLAY || !eglInitialize(m_dpy, &maj, &mnr)) { npsx_log("EGL: display/initialize gagal err=0x%x", (unsigned)eglGetError()); m_dpy = EGL_NO_DISPLAY; return false; }
+            eglBindAPI(EGL_OPENGL_ES_API);
+            const EGLint ca[] = { EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+                                  EGL_RED_SIZE, 5, EGL_GREEN_SIZE, 6, EGL_BLUE_SIZE, 5, EGL_NONE };
+            EGLint n = 0;
+            if (!eglChooseConfig(m_dpy, ca, &m_cfg, 1, &n) || n < 1) { npsx_log("EGL: config ES2 tidak ada err=0x%x n=%d", (unsigned)eglGetError(), (int)n); return false; }
+            const EGLint xa[] = { EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE };
+            m_ctx = eglCreateContext(m_dpy, m_cfg, EGL_NO_CONTEXT, xa);
+            if (m_ctx == EGL_NO_CONTEXT) { npsx_log("EGL: eglCreateContext gagal err=0x%x", (unsigned)eglGetError()); return false; }
+            npsx_log("EGL: display %d.%d, konteks ES2 dibuat", (int)maj, (int)mnr);
+        }
+        if (m_surf == EGL_NO_SURFACE || m_sw != width() || m_sh != height()) {
+            eglMakeCurrent(m_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+            if (m_surf != EGL_NO_SURFACE) { eglDestroySurface(m_dpy, m_surf); m_surf = EGL_NO_SURFACE; }
+#ifdef SYMBIAN_BUILD
+            CCoeControl* ctl = reinterpret_cast<CCoeControl*>(winId());
+            RWindow* rw = ctl ? static_cast<RWindow*>(ctl->DrawableWindow()) : 0;
+            m_surf = rw ? eglCreateWindowSurface(m_dpy, m_cfg, (EGLNativeWindowType)rw, 0) : EGL_NO_SURFACE;
+#endif
+            if (m_surf == EGL_NO_SURFACE) { npsx_log("EGL: permukaan jendela gagal err=0x%x", (unsigned)eglGetError()); return false; }
+            m_sw = width(); m_sh = height();
+            npsx_log("EGL: permukaan jendela %dx%d dibuat", m_sw, m_sh);
+        }
+        if (eglGetCurrentContext() != m_ctx || eglGetCurrentSurface(EGL_DRAW) != m_surf) {
+            if (!eglMakeCurrent(m_dpy, m_surf, m_surf, m_ctx)) { npsx_log("EGL: eglMakeCurrent gagal err=0x%x", (unsigned)eglGetError()); return false; }
+        }
+        if (!m_glInit) { m_glInit = true; initializeGL(); }
+        return true;
+    }
+    void paintEvent(QPaintEvent*) {
+        if (m_failSent) return;
+        if (!ensureEgl()) { fail(); return; }
+        paintGL();
+        if (m_ok) eglSwapBuffers(m_dpy, m_surf);
+    }
+    void resizeEvent(QResizeEvent*) { update(); }
+#endif
 #ifdef NPSX_GLRAW
     static GLuint compileSh(GLenum type, const char* src) {
         GLuint sh = glCreateShader(type);
@@ -80,8 +162,7 @@ protected:
     void initializeGL() {
         npsx_log("GL raw: initializeGL");
         // Di Symbian konteks Qt belum aktif saat initializeGL dipanggil (log: current=0) sehingga semua gl* tidak berefek.
-        makeCurrent();
-        npsx_log("GL ctx: setelah makeCurrent current=%d", (int)(QGLContext::currentContext() == context()));
+#ifndef NPSX_EGL
         {   // diagnosis konteks: apakah konteks Qt benar-benar OpenGL ES 2.0 dan sedang aktif?
             const QGLContext* cx = context();
             const QGLFormat::OpenGLVersionFlags vf = QGLFormat::openGLVersionFlags();
@@ -92,6 +173,7 @@ protected:
             const char* ver = (const char*)glGetString(GL_VERSION);
             npsx_log("GL ctx: GL_VERSION=%s", ver ? ver : "(null)");
         }
+#endif
         const char* vs = "attribute vec2 a_pos; attribute vec2 a_uv; varying vec2 v_uv;\n"
                          "void main() { gl_Position = vec4(a_pos, 0.0, 1.0); v_uv = a_uv; }\n";
         const char* fs = "precision mediump float; varying vec2 v_uv; uniform sampler2D u_tex; uniform float u_swap; uniform float u_opq;\n"
@@ -136,7 +218,9 @@ protected:
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     }
     void paintGL() {
+#ifndef NPSX_EGL
         if (QGLContext::currentContext() != context()) makeCurrent();   // jaga-jaga: konteks harus aktif sebelum gl*
+#endif
         if (!m_ok) {   // OpenGL ES 2.0 langsung tidak berfungsi di perangkat ini: kembali ke mode CPU (layar + tombol sentuh tampil lagi)
             if (!m_failSent) {
                 m_failSent = true;
@@ -226,6 +310,9 @@ protected:
 #endif
 private:
     EmuWidget* m_emu;
+#ifdef NPSX_EGL
+    EGLDisplay m_dpy; EGLSurface m_surf; EGLContext m_ctx; EGLConfig m_cfg; int m_sw, m_sh; bool m_glInit;
+#endif
 #ifdef NPSX_GLRAW
     GLuint m_prog, m_texV, m_texU; GLint m_uTex, m_uSwap, m_uOpq; bool m_ok, m_failSent;
     int m_vw, m_vh, m_vfmt, m_uw, m_uh, m_ufmt; quint32 m_sig; int m_n; QImage m_ov;
