@@ -107,6 +107,7 @@ public:
     void shutdown(bool dropCtx) {
         if (m_down) return;
         m_down = true;
+        dropCtx = true;   // log: konteks bekas pakai selalu rusak di Broadcom (shader gagal id=0) -> selalu buat konteks baru
         if (m_dpy != EGL_NO_DISPLAY) {
             EGLint cid = 0;
             const bool alive = (m_ctx != EGL_NO_CONTEXT) && eglQueryContext(m_dpy, m_ctx, EGL_CONFIG_ID, &cid);
