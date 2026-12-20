@@ -65,7 +65,7 @@ class GlSurface : public QGLWidget {
 public:
     #ifdef NPSX_EGL
     GlSurface(EmuWidget* emu, const QGLFormat&) : QWidget(emu), m_emu(emu) {
-        m_dpy = EGL_NO_DISPLAY; m_surf = EGL_NO_SURFACE; m_ctx = EGL_NO_CONTEXT; m_cfg = 0; m_sw = m_sh = 0; m_glInit = false; m_bound = false; m_bindFailed = false; m_swaps = 0; m_rebuilds = 0; m_good = 0; m_retry = false; m_shared = false; m_linV = m_linU = -1; m_ovBox = QRect(); m_ovY0 = 0; m_ovY1 = -1;
+        m_dpy = EGL_NO_DISPLAY; m_surf = EGL_NO_SURFACE; m_ctx = EGL_NO_CONTEXT; m_cfg = 0; m_sw = m_sh = 0; m_glInit = false; m_bound = false; m_bindFailed = false; m_swaps = 0; m_rebuilds = 0; m_good = 0; m_retry = false; m_shared = false; m_down = false; m_rebuildSent = false; m_okSwaps = 0; m_linV = m_linU = -1; m_ovBox = QRect(); m_ovY0 = 0; m_ovY1 = -1;
         setAttribute(Qt::WA_NativeWindow); setAttribute(Qt::WA_PaintOnScreen); setAttribute(Qt::WA_NoSystemBackground);
         setAttribute(Qt::WA_OpaquePaintEvent);
 #else
@@ -100,26 +100,35 @@ protected:
 public:
     bool isValid() const { return true; }
     QPaintEngine* paintEngine() const { return 0; }
-    ~GlSurface() {
-        if (m_bindFailed) {   // keadaan EGL sudah rusak: jangan panggil API EGL lagi, dan paksa buat ulang konteks di lain waktu
-            g_eglDpy = EGL_NO_DISPLAY; g_eglCtx = EGL_NO_CONTEXT; g_eglCfg = 0;
-            return;
-        }
-        if (m_dpy != EGL_NO_DISPLAY && m_surf != EGL_NO_SURFACE && m_ctx != EGL_NO_CONTEXT) {
+    int okSwaps() const { return m_okSwaps; }
+    // Bongkar semua sumber daya EGL/GL SECARA TUNTAS dan SEKARANG (idempoten). Permukaan jendela EGL yang tidak dihancurkan
+    // sebelum jendela asli (RWindow) ditutup membuat window server Symbian macet: layar daftar game tidak bisa digeser lagi.
+    // dropCtx = true: konteks bersama juga dibuang, supaya permukaan berikutnya memakai konteks yang benar-benar baru.
+    void shutdown(bool dropCtx) {
+        if (m_down) return;
+        m_down = true;
+        if (m_dpy != EGL_NO_DISPLAY) {
             EGLint cid = 0;
-            if (!eglQueryContext(m_dpy, m_ctx, EGL_CONFIG_ID, &cid)) {   // display/konteks sudah mati: jangan panggil EGL lagi (bisa crash)
-                g_eglDpy = EGL_NO_DISPLAY; g_eglCtx = EGL_NO_CONTEXT; g_eglCfg = 0;
-                return;
+            const bool alive = (m_ctx != EGL_NO_CONTEXT) && eglQueryContext(m_dpy, m_ctx, EGL_CONFIG_ID, &cid);
+            if (alive) {
+                if (m_glInit && m_ok && m_surf != EGL_NO_SURFACE && eglMakeCurrent(m_dpy, m_surf, m_surf, m_ctx)) {
+                    if (m_texV) glDeleteTextures(1, &m_texV);
+                    if (m_texU) glDeleteTextures(1, &m_texU);
+                    if (m_texM) glDeleteTextures(1, &m_texM);
+                    if (m_prog) glDeleteProgram(m_prog);
+                }
+                eglMakeCurrent(m_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+                if (m_surf != EGL_NO_SURFACE) eglDestroySurface(m_dpy, m_surf);
+                if (dropCtx) eglDestroyContext(m_dpy, m_ctx);
             }
-            if (m_glInit && eglMakeCurrent(m_dpy, m_surf, m_surf, m_ctx)) {
-                if (m_texV) glDeleteTextures(1, &m_texV);
-                if (m_texU) glDeleteTextures(1, &m_texU);
-                if (m_prog) glDeleteProgram(m_prog);
-            }
-            eglMakeCurrent(m_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-            eglDestroySurface(m_dpy, m_surf);
+            // display/konteks sudah mati (permukaannya ikut hilang bersama display), atau sengaja dibuang: lupakan yang bersama
+            if (!alive || dropCtx) { g_eglDpy = EGL_NO_DISPLAY; g_eglCtx = EGL_NO_CONTEXT; g_eglCfg = 0; }
         }
+        m_dpy = EGL_NO_DISPLAY; m_surf = EGL_NO_SURFACE; m_ctx = EGL_NO_CONTEXT; m_cfg = 0; m_sw = m_sh = 0;
+        m_glInit = false; m_bound = false; m_ok = false;
+        m_prog = m_texV = m_texU = m_texM = 0;
     }
+    ~GlSurface() { shutdown(false); }
 protected:
     void fail() {
         if (m_failSent) return;
@@ -127,26 +136,19 @@ protected:
         npsx_log("GL raw: tidak berfungsi, kembali ke mode CPU");
         QMetaObject::invokeMethod(m_emu, "glFailed", Qt::QueuedConnection);
     }
-    // Buat konteks OpenGL ES 2.0 + permukaan jendela lewat EGL langsung (permukaan dibuat ulang bila ukuran berubah).
-    // Lupakan semua handle EGL/GL (display mati -> semua handle turunannya ikut tidak valid; jangan dipanggil lagi).
-    void dropEgl() {
-        m_dpy = EGL_NO_DISPLAY; m_surf = EGL_NO_SURFACE; m_ctx = EGL_NO_CONTEXT; m_cfg = 0; m_sw = m_sh = 0;
-        m_glInit = false; m_bound = false; m_ok = false;
-        m_prog = m_texV = m_texU = 0; m_vw = m_vh = m_vfmt = 0; m_uw = m_uh = m_ufmt = 0; m_sig = 0;
-        m_linV = m_linU = -1; m_ovBox = QRect(); m_ovY0 = 0; m_ovY1 = -1; m_ov = QImage();
-        m_texM = 0; m_uScan = m_uMask = -1; m_maskH = m_maskSrc = m_maskLvl = 0; m_vs = -1;
-        g_eglDpy = EGL_NO_DISPLAY; g_eglCtx = EGL_NO_CONTEXT; g_eglCfg = 0;
-    }
-    // EGL hilang di tengah jalan (driver Broadcom/Symbian bisa mematikan display): bangun ulang dari nol, sampai 4x berturut-turut.
+    // EGL hilang di tengah jalan (driver Broadcom/Symbian bisa mematikan display, err 0x3001): bongkar semuanya dengan benar
+    // (permukaan + konteks), lalu minta EmuWidget membuat permukaan BARU dengan jendela asli baru. Memakai ulang jendela lama
+    // sambil permukaan lamanya masih menempel membuat layar putih lalu aplikasi keluar sendiri.
     bool recoverEgl(const char* why, EGLint err) {
         ++m_rebuilds;
-        npsx_log("EGL: hilang (%s err=0x%x) setelah %d frame baik, bangun ulang #%d", why, (unsigned)err, m_good, m_rebuilds);
+        npsx_log("EGL: hilang (%s err=0x%x) setelah %d frame baik, minta bangun ulang #%d", why, (unsigned)err, m_good, m_rebuilds);
         m_good = 0;
-        dropEgl();
-        if (m_rebuilds > 4) { m_bindFailed = true; return false; }
+        shutdown(true);
+        if (!m_rebuildSent) { m_rebuildSent = true; QMetaObject::invokeMethod(m_emu, "glRebuild", Qt::QueuedConnection); }
         return true;
     }
     bool ensureEgl() {
+        if (m_down) { m_retry = true; return false; }
         if (m_dpy == EGL_NO_DISPLAY) {
             EGLint cid = 0;
             if (g_eglCtx != EGL_NO_CONTEXT && !eglQueryContext(g_eglDpy, g_eglCtx, EGL_CONFIG_ID, &cid)) {
@@ -194,8 +196,8 @@ protected:
                 const EGLint e = eglGetError();
                 npsx_log("EGL: eglMakeCurrent gagal err=0x%x (bound=%d cur=%d)", (unsigned)e, (int)m_bound, (int)(eglGetCurrentContext() == m_ctx));
                 // Konteks/permukaan lama tidak bisa diselamatkan: bangun ulang semuanya lalu coba lagi di frame berikutnya.
-                if (!recoverEgl("makecurrent", e)) return false;
-                m_retry = true; QTimer::singleShot(30, this, SLOT(update()));
+                recoverEgl("makecurrent", e);
+                m_retry = true;
                 return false;   // m_retry = bukan kegagalan permanen (lihat paintEvent)
             }
             m_vs = -1;   // terapkan ulang vsync setelah ikat konteks
@@ -205,14 +207,14 @@ protected:
             m_glInit = true; initializeGL();
             // Konteks bekas pakai kelihatan "aktif" tapi semua panggilan GL mati (shader gagal, vendor kosong): buat konteks baru.
             if (!m_ok && m_shared && recoverEgl("konteks lama mati", 0)) {
-                m_retry = true; QTimer::singleShot(30, this, SLOT(update()));
+                m_retry = true;
                 return false;
             }
         }
         return true;
     }
     void paintEvent(QPaintEvent*) {
-        if (m_failSent) return;
+        if (m_failSent || m_down) return;
         if (!ensureEgl()) { if (m_retry) m_retry = false; else fail(); return; }
         { const int want = m_emu->m_vsync ? 1 : 0;   // Vsync ON/OFF dari menu CPU (OFF = tidak menunggu layar, bisa tearing)
           if (m_vs != want) { eglSwapInterval(m_dpy, want); m_vs = want; npsx_log("EGL: eglSwapInterval(%d) err=0x%x", want, (unsigned)eglGetError()); } }   // sedang membangun ulang: tunggu repaint berikutnya
@@ -223,10 +225,8 @@ protected:
             if (m_swaps < 3 || !sw) npsx_log("EGL: swap #%d %s err=0x%x", m_swaps + 1, sw ? "ok" : "GAGAL", (unsigned)se);
             ++m_swaps;
             if (!sw) {
-                if (!recoverEgl("swap", se)) fail(); else QTimer::singleShot(30, this, SLOT(update()));
-            } else if (++m_good == 300) {
-                m_rebuilds = 0;   // stabil: hitungan pembangunan ulang dimulai dari awal
-            }
+                recoverEgl("swap", se);
+            } else { ++m_okSwaps; if (++m_good == 300) m_rebuilds = 0; }
         }
     }
     void resizeEvent(QResizeEvent*) { update(); }
@@ -469,7 +469,7 @@ protected:
 private:
     EmuWidget* m_emu;
 #ifdef NPSX_EGL
-    EGLDisplay m_dpy; EGLSurface m_surf; EGLContext m_ctx; EGLConfig m_cfg; int m_sw, m_sh; bool m_glInit, m_bound, m_bindFailed; int m_swaps, m_rebuilds, m_good; bool m_retry, m_shared;
+    EGLDisplay m_dpy; EGLSurface m_surf; EGLContext m_ctx; EGLConfig m_cfg; int m_sw, m_sh; bool m_glInit, m_bound, m_bindFailed; int m_swaps, m_rebuilds, m_good, m_okSwaps; bool m_retry, m_shared, m_down, m_rebuildSent;
 #endif
 #ifdef NPSX_GLRAW
     GLuint m_prog, m_texV, m_texU, m_texM; GLint m_uTex, m_uSwap, m_uOpq, m_uScan, m_uMask; bool m_ok, m_failSent;
@@ -478,6 +478,18 @@ private:
     int m_linV, m_linU, m_ovY0, m_ovY1; QRect m_ovBox;   // cache filter tekstur; kotak & baris UI yang terisi
 #endif
 };
+
+// Matikan permukaan GL dengan urutan yang benar: bongkar EGL SEKARANG (sinkron), sembunyikan, baru hapus objek Qt-nya
+// (deleteLater: aman walau dipanggil dari event permukaan itu sendiri).
+static void npsxKillGl(GlSurface*& g, bool dropCtx) {
+    if (!g) return;
+#ifdef NPSX_EGL
+    g->shutdown(dropCtx);
+#else
+    Q_UNUSED(dropCtx);
+#endif
+    g->hide(); g->deleteLater(); g = 0;
+}
 #endif
 
 // id item menu
@@ -616,7 +628,7 @@ EmuWidget::EmuWidget(QWidget* p) : QWidget(p), m_next(0), m_showPad(true), m_men
     m_editing(false), m_dragGrp(-1), m_lastFc(0), m_navKey(0) {
     m_fpsRun = m_fpsDraw = 0; m_fpsT = 0;
     m_keyMask = 0; m_touchMask = 0; m_showLog = false;
-    m_gpu = false; m_glBilinear = true; m_glFilter = 0; m_glScanLvl = 3; m_fpsLock = 0; m_nextDraw = 0.0; m_vsync = false; m_gpuGuard = false; m_gl = 0;
+    m_gpu = false; m_glBilinear = true; m_glFilter = 0; m_glScanLvl = 3; m_fpsLock = 0; m_nextDraw = 0.0; m_vsync = false; m_gpuGuard = false; m_gl = 0; m_glRebuilds = 0;
     m_macroFn[0] = RETRO_DEVICE_ID_JOYPAD_A; m_macroFn[1] = -1;
     m_macroOn[0] = m_macroOn[1] = m_macroHeld[0] = m_macroHeld[1] = false;
     m_nativeSeen = false; m_nativeLog = 0; s_inst = this;
@@ -826,7 +838,8 @@ void EmuWidget::stop() {
     m_macroOn[0] = m_macroOn[1] = false;
     releaseAll();
 #ifdef NPSX_GL
-    if (m_gl) { m_gl->hide(); m_gl->deleteLater(); m_gl = 0; }   // lepas memori GPU saat kembali ke daftar game
+    npsxKillGl(m_gl, false);   // lepas memori GPU + permukaan EGL saat kembali ke daftar game
+    if (QWidget* g = QWidget::mouseGrabber()) g->releaseMouse();   // jangan ada widget (mis. permukaan GL) yang masih memegang sentuhan
 #endif
     Core::get().unload();
 }
@@ -1510,6 +1523,30 @@ void EmuWidget::glFailed() {
     update();
 }
 
+// Permukaan GL minta dibangun ulang (EGL hilang) atau terdeteksi putih terus: buat GlSurface baru. Maksimal 3x per 15 detik,
+// selebihnya kembali ke mode CPU (tanpa keluar aplikasi).
+void EmuWidget::glRebuild() {
+#ifdef NPSX_GL
+    if (m_view != 5 || !m_t.isActive()) return;   // permintaan basi (game sudah keluar): jangan buat permukaan baru di daftar game
+    if (!m_glLastRebuild.isValid() || m_glLastRebuild.elapsed() > 15000) m_glRebuilds = 0;
+    m_glLastRebuild.start();
+    if (++m_glRebuilds > 3) { npsx_log("GL: bangun ulang gagal berulang, kembali ke mode CPU"); glFailed(); return; }
+    npsx_log("GL: membuat permukaan baru #%d", m_glRebuilds);
+    npsxKillGl(m_gl, true);
+    syncGl();
+    update();
+#endif
+}
+
+void EmuWidget::glWatch() {
+#ifdef NPSX_GL
+    if (m_view != 5 || !m_gl || !m_t.isActive()) return;
+#ifdef NPSX_EGL
+    if (m_gl->okSwaps() == 0) { npsx_log("GL: 3 detik tanpa gambar, bangun ulang"); glRebuild(); }
+#endif
+#endif
+}
+
 void EmuWidget::refresh() {
 #ifdef NPSX_GL
     if (m_gl && m_gl->isVisible()) { m_gl->update(); return; }
@@ -1559,6 +1596,7 @@ void EmuWidget::syncGl() {
                 return;
             }
             m_gl = g;
+            QTimer::singleShot(3000, this, SLOT(glWatch()));   // layar putih terus (tidak ada gambar berhasil)? bangun ulang
 #ifdef NPSX_GLRAW
             npsx_log("GPU OpenGL ES: permukaan dibuat (OpenGL ES 2.0 langsung)");
 #else
@@ -1569,7 +1607,7 @@ void EmuWidget::syncGl() {
         m_gl->show(); m_gl->raise();
         m_gl->update();
     } else if (m_gl) {
-        m_gl->hide(); m_gl->deleteLater(); m_gl = 0;   // deleteLater: aman walau dipanggil dari event permukaan itu sendiri
+        npsxKillGl(m_gl, false);
     }
 #else
     if (m_gpu) { m_gpu = false; m_view = 0; m_gpuErr = "tidak ada di build ini"; }

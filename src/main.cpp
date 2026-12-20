@@ -53,7 +53,10 @@ public:
     }
 private slots:
     void play(const QString& p) { setCurrentWidget(emu); if (!emu->start(p)) back(); }
-    void back() { setCurrentWidget(cf); cf->setFocus(); }
+    void back() {
+        if (QWidget* g = QWidget::mouseGrabber()) g->releaseMouse();   // sisa sentuhan dari layar game jangan menahan daftar game
+        setCurrentWidget(cf); cf->setFocus(); cf->activateWindow(); cf->update();
+    }
 };
 #include "main.moc"
 
