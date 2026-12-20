@@ -693,6 +693,7 @@ void EmuWidget::loadSettings() {
     if (m_skip < 0 || m_skip > 4) m_skip = 0;
     if (m_autoSkip && m_skip == 0) m_skip = 1;
     if (m_slot < 1 || m_slot > 5) m_slot = 1;
+    if (m_view == 4) m_view = 3;                       // Native (32-bit) sudah dihapus -> Native (CPU 16-bit)
     if (m_view < 0 || m_view > 5 || m_view == 1 || m_view == 2) m_view = 0;   // 1 & 2 sudah dihapus (isinya sama dengan 0)
     if (s.value("gpuguard", false).toBool()) {           // sesi sebelumnya berhenti saat OpenGL ES dinyalakan: kembali ke mode CPU
         if (m_view == 5) m_view = 0;
@@ -1223,7 +1224,7 @@ QString EmuWidget::itemText(int id) const {
     case MI_CONTROLS: return "Atur tombol  >";
     case MI_EXIT:     return "Keluar ke daftar game";
     case MI_VIEW: {
-        const char* v[6] = { "VGA (16-bit)", "VGA (16-bit)", "VGA (16-bit)", "Native (16-bit)", "Native (32-bit)", "OpenGL ES" };
+        const char* v[6] = { "VGA (CPU 16-bit)", "VGA (CPU 16-bit)", "VGA (CPU 16-bit)", "Native (CPU 16-bit)", "Native (CPU 16-bit)", "OpenGL ES (GPU 16-bit)" };
         return QString("Tampilan: ") + v[m_view] + ((m_view == 5 && !m_gpuErr.isEmpty()) ? " (" + m_gpuErr + ")" : QString()); }
     case MI_FILTER:   return QString("Filter: ") + fltName(m_filter);
     case MI_DRC:      return QString("Dynarec CPU: ") + (!Core::get().dynarecSupported() ? "tidak tersedia" : (Core::get().dynarec() ? "ON" : (Core::get().dynarecCrashed() ? "OFF (crash terdeteksi)" : "OFF")));
@@ -1354,7 +1355,7 @@ void EmuWidget::activate(int id) {
     case MI_STRETCH:  m_stretch = !m_stretch; break;
     case MI_VOL:      m_vol = m_vol >= 400 ? 0 : stepVol(m_vol, 1); break;
     case MI_VOLP:     m_vol = m_vol < 10 ? 10 : m_vol < 25 ? 25 : m_vol < 50 ? 50 : 10; break;
-    case MI_VIEW:     m_view = (m_view + 1) % 6; while (m_view == 1 || m_view == 2) ++m_view; m_gpuErr.clear(); break;   // 1 & 2 dihapus: 0 = VGA (16-bit)
+    case MI_VIEW:     m_view = (m_view + 1) % 6; while (m_view == 1 || m_view == 2 || m_view == 4) ++m_view; m_gpuErr.clear(); break;   // 1 & 2 dihapus: 0 = VGA (CPU 16-bit); 4 (Native 32-bit) dihapus
     case MI_FILTER:   stepFilter(1); break;
     case MI_LIGHT:    m_light = !m_light; break;
     case MI_BLEND:    m_blend = !m_blend; break;
@@ -1527,7 +1528,7 @@ void EmuWidget::glFailed() {
 // selebihnya kembali ke mode CPU (tanpa keluar aplikasi).
 void EmuWidget::glRebuild() {
 #ifdef NPSX_GL
-    if (m_view != 5 || !m_t.isActive()) return;   // permintaan basi (game sudah keluar): jangan buat permukaan baru di daftar game
+    if (m_view != 5 || !Core::get().running()) return;   // permintaan basi (game sudah keluar): jangan buat permukaan baru di daftar game. (m_t berhenti saat menu terbuka, jadi bukan itu penandanya)
     if (!m_glLastRebuild.isValid() || m_glLastRebuild.elapsed() > 15000) m_glRebuilds = 0;
     m_glLastRebuild.start();
     if (++m_glRebuilds > 3) { npsx_log("GL: bangun ulang gagal berulang, kembali ke mode CPU"); glFailed(); return; }
@@ -1540,7 +1541,7 @@ void EmuWidget::glRebuild() {
 
 void EmuWidget::glWatch() {
 #ifdef NPSX_GL
-    if (m_view != 5 || !m_gl || !m_t.isActive()) return;
+    if (m_view != 5 || !m_gl || !Core::get().running()) return;
 #ifdef NPSX_EGL
     if (m_gl->okSwaps() == 0) { npsx_log("GL: 3 detik tanpa gambar, bangun ulang"); glRebuild(); }
 #endif
