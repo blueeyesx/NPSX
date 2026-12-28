@@ -43,6 +43,10 @@ public:
     void setFull32(bool on) { m_full32 = on; }          // 4:3 : keluaran langsung 640x480 32-bit
     void setBilinear(bool on) { m_bilinear = on; }      // 4:3 (32-bit) + Bilinear
     void setRaw(bool on) { m_raw = on; }
+    // Deinterlacing (hanya gambar 480 baris): 0 Progressive, 1 Blend, 2 Bob, 3 Disabled
+    void setDeint(int m) { m_deint = m; }
+    // true bila core pernah meminta opsi ini (artinya opsi didukung)
+    bool queried(const char* k) const { return m_asked.contains(QByteArray(k)); }
     quint32 frameCount() const { return m_frames; }          // naik tiap frame baru yang digambar core
     // Save/Load state (slot 1..N) -> <saveDir>/<nama game>.stN
     QString statePath(int slot) const;
@@ -65,8 +69,10 @@ public:
     static void pollCb();
     static int16_t inputCb(unsigned port, unsigned dev, unsigned idx, unsigned id);
 private:
-    Core() : m_running(false), m_fmt(RETRO_PIXEL_FORMAT_RGB565), m_fps(60.0), m_dirty(false), m_rgb16(true), m_raw(false), m_native(false), m_full32(false), m_bilinear(false), m_boot16(false), m_inBoot(false), m_seenHi(false), m_bootCount(0), m_frames(0), m_absCb(0), m_vol(50), m_cpuClk(50), m_dynarec(false), m_drcGuard(false), m_drcCrashed(false), m_okFrames(0), m_halfSkip(false), m_hsToggle(false), m_lockFps(0), m_lockIv(0), m_lockCore(false) { for(int i=0;i<16;i++) m_pad[i]=0; }
+    Core() : m_running(false), m_fmt(RETRO_PIXEL_FORMAT_RGB565), m_fps(60.0), m_dirty(false), m_rgb16(true), m_raw(false), m_native(false), m_full32(false), m_bilinear(false), m_boot16(false), m_inBoot(false), m_seenHi(false), m_bootCount(0), m_frames(0), m_absCb(0), m_vol(50), m_cpuClk(50), m_dynarec(false), m_drcGuard(false), m_drcCrashed(false), m_okFrames(0), m_halfSkip(false), m_hsToggle(false), m_lockFps(0), m_lockIv(0), m_lockCore(false), m_deint(0), m_field(0) { for(int i=0;i<16;i++) m_pad[i]=0; }
     bool m_halfSkip, m_hsToggle;
+    int m_deint, m_field; QByteArray m_dbuf;
+    QMap<QByteArray, bool> m_asked;
     int m_lockFps, m_lockIv; bool m_lockCore;
     bool m_running; int m_fmt; double m_fps; bool m_dirty; bool m_rgb16; bool m_raw;
     bool m_native; bool m_full32; bool m_bilinear; bool m_boot16; bool m_inBoot; bool m_seenHi; int m_bootCount;

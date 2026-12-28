@@ -501,7 +501,8 @@ enum {
     MI_KEYS, MI_PADMENU,                                                                  // halaman 3: Atur tombol
     MI_KEYRESET,                                                                          // halaman 4: Atur tombol fisik
     MI_PADON, MI_PADSIZE, MI_PADOP, MI_MACRO1, MI_MACRO2, MI_PADEDIT, MI_PADRESET,                              // halaman 5: Atur tombol layar
-    MI_CPU = 90, MI_NOBLEND, MI_SINTERP, MI_LOG, MI_GLF, MI_VSYNC, MI_SCANLVL, MI_FPSLOCK,                                                  // menu & halaman 6: CPU
+    MI_CPU = 90, MI_NOBLEND, MI_SINTERP, MI_LOG, MI_GLF, MI_VSYNC, MI_SCANLVL, MI_FPSLOCK, MI_DITHER, MI_DEINT,
+    MI_SCREEN = 120, MI_ASPECT, MI_INTSCALE, MI_CDTURBO,                                                  // menu & halaman 6: CPU
     MI_KEY0 = 100                                                                         // 100..113 = aksi tombol
 };
 
@@ -629,7 +630,7 @@ EmuWidget::EmuWidget(QWidget* p) : QWidget(p), m_next(0), m_showPad(true), m_men
     m_editing(false), m_dragGrp(-1), m_lastFc(0), m_navKey(0) {
     m_fpsRun = m_fpsDraw = 0; m_fpsT = 0;
     m_keyMask = 0; m_touchMask = 0; m_showLog = false;
-    m_gpu = false; m_glBilinear = true; m_glFilter = 0; m_glScanLvl = 3; m_fpsLock = 0; m_nextDraw = 0.0; m_vsync = false; m_gpuGuard = false; m_gl = 0; m_glRebuilds = 0;
+    m_gpu = false; m_glBilinear = true; m_glFilter = 0; m_glScanLvl = 3; m_fpsLock = 0; m_dither = 0; m_deint = 0; m_aspect = 0; m_intScale = false; m_cdTurbo = false; m_nextDraw = 0.0; m_vsync = false; m_gpuGuard = false; m_gl = 0; m_glRebuilds = 0;
     m_macroFn[0] = RETRO_DEVICE_ID_JOYPAD_A; m_macroFn[1] = -1;
     m_macroOn[0] = m_macroOn[1] = m_macroHeld[0] = m_macroHeld[1] = false;
     m_nativeSeen = false; m_nativeLog = 0; s_inst = this;
@@ -657,6 +658,11 @@ void EmuWidget::loadSettings() {
         m_glScanLvl = s.value("scanlvl", 3).toInt(); if (m_glScanLvl < 1 || m_glScanLvl > 5) m_glScanLvl = 3;
         m_fpsLock = s.value("fpslock", 0).toInt(); if (m_fpsLock != 0 && (m_fpsLock < 10 || m_fpsLock > 60 || m_fpsLock % 5)) m_fpsLock = 0;
     }
+    m_dither = s.value("dither", 0).toInt(); if (m_dither < 0 || m_dither > 1) m_dither = 0;
+    m_deint  = s.value("deint", 0).toInt();  if (m_deint < 0 || m_deint > 3) m_deint = 0;
+    m_aspect = s.value("aspect", 0).toInt(); if (m_aspect < 0 || m_aspect > 2) m_aspect = 0;
+    m_intScale = s.value("intscale", false).toBool();
+    m_cdTurbo = s.value("cdturbo", false).toBool();
     m_fastGpu  = s.value("fastgpu", true).toBool();      // renderer GPU Unai cepat aktif secara default
     m_bootlogo = s.value("bootlogo", true).toBool();
     m_stretch  = s.value("tstretch", true).toBool();     // Time-stretch audio (nada tetap saat emulasi melambat)
@@ -714,6 +720,8 @@ void EmuWidget::loadSettings() {
 void EmuWidget::saveSettings() {
     QSettings s("NRetro", "NPSX");
     s.setValue("light", m_light); s.setValue("blend", m_blend); s.setValue("fastgpu", m_fastGpu); s.setValue("showfps", m_showFps); s.setValue("showlog", m_showLog); s.setValue("glfilter", m_glBilinear); s.setValue("glfilter2", m_glFilter); s.setValue("vsync", m_vsync); s.setValue("scanlvl", m_glScanLvl); s.setValue("fpslock", m_fpsLock);
+    s.setValue("dither", m_dither); s.setValue("deint", m_deint);
+    s.setValue("aspect", m_aspect); s.setValue("intscale", m_intScale); s.setValue("cdturbo", m_cdTurbo);
     s.setValue("bootlogo", m_bootlogo); s.setValue("tstretch", m_stretch); s.setValue("askip", m_autoSkip); s.setValue("skip2", m_skip); s.setValue("noblend3", m_noBlend); s.setValue("ssimple", m_simpleSnd); s.setValue("cpuclk", Core::get().cpuClock()); s.setValue("drc2", Core::get().dynarec());
     s.setValue("pad", m_showPad); s.setValue("slot", m_slot); s.setValue("view3", m_view);
     s.setValue("mfn0", m_macroFn[0]); s.setValue("mfn1", m_macroFn[1]);
@@ -743,6 +751,9 @@ void EmuWidget::applySettings() {
     c.setVar("pcsx_rearmed_gpu_unai_old_renderer", m_fastGpu ? "enabled" : "disabled");
     c.setVar("pcsx_rearmed_show_bios_bootlogo", m_bootlogo ? "enabled" : "disabled");
     c.setVar("pcsx_rearmed_spu_interpolation", m_simpleSnd ? "simple" : "gaussian");
+    c.setVar("pcsx_rearmed_dithering", m_dither ? "enabled" : "disabled");
+    c.setDeint(m_deint);
+    c.setVar("pcsx_rearmed_cd_turbo", m_cdTurbo ? "enabled" : "disabled");
     c.setFpsLock(m_fpsLock);
     c.setHalfSkip(m_fpsLock == 0 && m_skip == 4);          // 4 = Frameskip 1.5 (Auto: batas maksimum digilir 1 <-> 2)
     if (m_fpsLock > 0) {
@@ -1154,6 +1165,7 @@ void EmuWidget::buildPadPixmaps() {
 // ---------- menu ----------
 QString EmuWidget::pageTitle() const {
     if (m_page == 6) return "CPU";
+    if (m_page == 7) return "Layar & gambar";
     if (m_page == 1) return "Video";
     if (m_page == 2) return "Audio";
     if (m_page == 3) return "Atur tombol";
@@ -1168,9 +1180,11 @@ void EmuWidget::layoutMenu() {
     if (m_page == 0) {
         ids << MI_RESUME << MI_SAVE << MI_LOAD << MI_SLOT << MI_CPU << MI_VIDEO << MI_AUDIO << MI_CONTROLS << MI_EXIT;
     } else if (m_page == 6) {
-        ids << MI_DRC << MI_CLOCK << MI_GLF << MI_SCANLVL << MI_VSYNC << MI_NOBLEND << MI_SINTERP << MI_FASTGPU << MI_LOG << MI_BACK;
+        ids << MI_DRC << MI_CLOCK << MI_CDTURBO << MI_GLF << MI_SCANLVL << MI_VSYNC << MI_NOBLEND << MI_SINTERP << MI_FASTGPU << MI_LOG << MI_BACK;
     } else if (m_page == 1) {
-        ids << MI_VIEW << MI_FILTER << MI_ASKIP << MI_SKIP << MI_FPSLOCK << MI_FPS << MI_BOOT << MI_LIGHT << MI_BLEND << MI_BACK;
+        ids << MI_VIEW << MI_FILTER << MI_SCREEN << MI_ASKIP << MI_SKIP << MI_FPSLOCK << MI_FPS << MI_BOOT << MI_LIGHT << MI_BLEND << MI_BACK;
+    } else if (m_page == 7) {
+        ids << MI_ASPECT << MI_INTSCALE << MI_DITHER << MI_DEINT << MI_BACK;
     } else if (m_page == 2) {
         ids << MI_VOLP << MI_VOL << MI_STRETCH << MI_BACK;
     } else if (m_page == 3) {
@@ -1215,6 +1229,12 @@ QString EmuWidget::itemText(int id) const {
     case MI_CPU:      return "CPU  >";
     case MI_GLF:      return QString("Filter GPU OpenGL ES: ") + (m_glFilter == 0 ? "Bilinear" : m_glFilter == 1 ? "Nearest-neighbor" : "Scanlines");
     case MI_FPSLOCK:  return QString("Kunci FPS: ") + (m_fpsLock > 0 ? QString::number(m_fpsLock) + " FPS" : QString("OFF"));
+    case MI_DITHER:   return QString("Dithering: ") + (m_dither ? "PS1 Asli (Unscaled)" : "True Color");
+    case MI_DEINT:    return QString("Deinterlacing Mode: ") + (m_deint == 0 ? "Progressive (Optimal)" : m_deint == 1 ? "Blend (Blur)" : m_deint == 2 ? "Bob" : "Disabled (Flickering)");
+    case MI_SCREEN:   return "Layar & gambar  >";
+    case MI_ASPECT:   return QString("Aspect Ratio: ") + (m_aspect == 0 ? "Asli PSX" : m_aspect == 1 ? "4:3" : "16:9");
+    case MI_INTSCALE: return QString("Integer Scaling: ") + (m_intScale ? "ON" : "OFF");
+    case MI_CDTURBO:  return QString("Percepatan CD: ") + (!Core::get().queried("pcsx_rearmed_cd_turbo") ? "tidak didukung core" : m_cdTurbo ? "ON" : "OFF");
     case MI_SCANLVL:  return QString("Level Scanlines: ") + QString::number(m_glScanLvl) + "/5";
     case MI_VSYNC:    return QString("Vsync: ") + (m_vsync ? "ON" : "OFF");
     case MI_NOBLEND:  return QString("Gambar 16-bit tanpa blending: ") + (m_noBlend ? "ON" : "OFF");
@@ -1287,7 +1307,8 @@ void EmuWidget::goPage(int page, int sel) {
 }
 
 void EmuWidget::backPage() {
-    if (m_page == 6) goPage(0, 4);
+    if (m_page == 7) goPage(1, 2);
+    else if (m_page == 6) goPage(0, 4);
     else if (m_page == 1) goPage(0, 5);
     else if (m_page == 2) goPage(0, 6);
     else if (m_page == 3) goPage(0, 7);
@@ -1326,6 +1347,12 @@ void EmuWidget::activate(int id) {
     case MI_CPU:      goPage(6, 0); return;
     case MI_GLF:      stepGlFilter(1); break;
     case MI_FPSLOCK:  stepFpsLock(1); break;
+    case MI_DITHER:   m_dither ^= 1; break;
+    case MI_SCREEN:   goPage(7, 0); return;
+    case MI_ASPECT:   m_aspect = (m_aspect + 1) % 3; break;
+    case MI_INTSCALE: m_intScale = !m_intScale; break;
+    case MI_CDTURBO:  if (Core::get().queried("pcsx_rearmed_cd_turbo")) m_cdTurbo = !m_cdTurbo; break;
+    case MI_DEINT:    m_deint = (m_deint + 1) % 4; break;
     case MI_SCANLVL:
         if (!scanLvlOn()) { m_msg = "Aktif bila Tampilan = OpenGL ES dan Filter GPU = Scanlines"; refresh(); return; }
         m_glScanLvl = m_glScanLvl % 5 + 1; m_msg.clear(); break;
@@ -1497,8 +1524,16 @@ const QImage* EmuWidget::filtered(const QImage& f, const QSize& tsz, bool& smoot
 
 QRect EmuWidget::targetRect(const QImage& f) const {
     QSize sz = f.size();
-    if (m_view < 3 || m_view == 5 || sz.width() > width() || sz.height() > height())
-        sz.scale(size(), Qt::KeepAspectRatio);              // penuh 4:3
+    if (m_view < 3 || m_view == 5 || sz.width() > width() || sz.height() > height()) {
+        const int k = qMin(width() / sz.width(), height() / sz.height());
+        if (m_intScale && k >= 1) {
+            sz = QSize(sz.width() * k, sz.height() * k);    // kelipatan bulat, piksel rata
+        } else {
+            if (m_aspect == 1) sz = QSize(4, 3);
+            else if (m_aspect == 2) sz = QSize(16, 9);
+            sz.scale(size(), Qt::KeepAspectRatio);
+        }
+    }
     return QRect(QPoint((width() - sz.width()) / 2, (height() - sz.height()) / 2), sz);
 }
 
@@ -1786,6 +1821,12 @@ void EmuWidget::paintOverlay(QPainter& p) {
         bool isMsg = !note.isEmpty();
         if (!isMsg) {
             if (m_waitAct >= 0) note = QString("Tekan tombol untuk ") + ACTS[m_waitAct].name + " (ketuk layar = batal)";
+            else if (m_page == 7) {
+                int cid = (m_sel >= 0 && m_sel < m_items.size()) ? m_items[m_sel].id : -1;
+                if (cid == MI_ASPECT || cid == MI_INTSCALE) note = "Tidak berlaku di Native; Integer mengabaikan Aspect";
+                else if (cid == MI_DITHER) note = "True Color = tanpa pola titik. PS1 Asli = dither konsol";
+                else if (cid == MI_DEINT) note = "Hanya terlihat pada gambar 480 baris (interlace)";
+            }
             else if (m_page == 1) {
                 int cid = (m_sel >= 0 && m_sel < m_items.size()) ? m_items[m_sel].id : -1;
                 note = (cid == MI_FILTER) ? "Kiri/kanan atau ketuk sisi kiri = sebelumnya. Berat: HQ, xBRZ, SAI"
@@ -1979,6 +2020,9 @@ void EmuWidget::stepFpsLock(int dir) {
 
 bool EmuWidget::itemDim(int id) const {
     if (id == MI_SCANLVL) return !scanLvlOn();
+    if (id == MI_INTSCALE) return m_view == 3;
+    if (id == MI_ASPECT) return m_view == 3 || m_intScale;
+    if (id == MI_CDTURBO) return !Core::get().queried("pcsx_rearmed_cd_turbo");
     if (id == MI_ASKIP || id == MI_SKIP) return m_fpsLock > 0;   // frameskip diabaikan selama Kunci FPS aktif
     return false;
 }
@@ -2014,6 +2058,21 @@ void EmuWidget::navStep(int k) {
             applySettings(); saveSettings();
         } else if (id == MI_FPSLOCK) {
             stepFpsLock(k == Qt::Key_Right ? 1 : -1);
+            applySettings(); saveSettings();
+        } else if (id == MI_ASPECT) {
+            m_aspect = (m_aspect + (k == Qt::Key_Right ? 1 : 2)) % 3;
+            applySettings(); saveSettings();
+        } else if (id == MI_INTSCALE) {
+            m_intScale = !m_intScale;
+            applySettings(); saveSettings();
+        } else if (id == MI_CDTURBO) {
+            if (Core::get().queried("pcsx_rearmed_cd_turbo")) m_cdTurbo = !m_cdTurbo;
+            applySettings(); saveSettings();
+        } else if (id == MI_DITHER) {
+            m_dither ^= 1;
+            applySettings(); saveSettings();
+        } else if (id == MI_DEINT) {
+            m_deint = (m_deint + (k == Qt::Key_Right ? 1 : 3)) % 4;
             applySettings(); saveSettings();
         } else if (id == MI_SCANLVL) {
             if (!scanLvlOn()) m_msg = "Aktif bila Tampilan = OpenGL ES dan Filter GPU = Scanlines";

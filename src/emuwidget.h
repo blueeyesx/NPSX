@@ -101,6 +101,8 @@ private:
     void stepGlFilter(int dir);
     int m_fpsLock; double m_nextDraw;   // Kunci FPS (0 = OFF, 10..60 kelipatan 5)
     void stepFpsLock(int dir);
+    int m_aspect; bool m_intScale, m_cdTurbo;   // m_aspect: 0 Asli PSX, 1 4:3, 2 16:9
+    int m_dither, m_deint;              // m_dither: 0 True Color, 1 PS1 asli; m_deint: 0 Progressive, 1 Blend, 2 Bob, 3 Disabled
     bool itemDim(int id) const;           // item menu yang sedang tidak berlaku (diberi warna abu-abu)
     bool scanLvlOn() const { return m_view == 5 && m_glFilter == 2; }   // Level Scanlines hanya bisa diubah bila Tampilan = OpenGL ES dan Filter GPU = Scanlines
     QString m_gpuErr; GlSurface* m_gl; int m_glRebuilds; QTime m_glLastRebuild;

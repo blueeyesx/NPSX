@@ -68,6 +68,7 @@ bool Core::envCb(unsigned cmd, void* data) {
         *(const char**)data = c.m_save.constData(); return true;
     case RETRO_ENVIRONMENT_GET_VARIABLE: {
         retro_variable* v = (retro_variable*)data;
+        if (v->key && !c.m_asked.contains(v->key)) { c.m_asked.insert(v->key, true); logPrint("opsi core: %s", v->key); }
         QMap<QByteArray,QByteArray>::iterator it = c.m_vars.find(v->key);
         if (it == c.m_vars.end()) return false;
         v->value = it.value().constData(); return true; }
@@ -155,6 +156,25 @@ void Core::updateLock() {
     }
 }
 
+// Deinterlacing untuk gambar RGB565 480 baris. Blend: rata-rata dua baris berurutan. Bob: satu field digandakan, bergantian. Disabled: berkedip.
+static void deinterlace565(const uchar* src, size_t pitch, quint16* dst, unsigned w, unsigned h, int mode, int field) {
+    for (unsigned y = 0; y < h; ++y, dst += w) {
+        if (mode == 1) {
+            const quint16* a = (const quint16*)(src + y * pitch);
+            const quint16* b = (const quint16*)(src + (y + 1 < h ? y + 1 : y) * pitch);
+            for (unsigned x = 0; x < w; ++x)
+                dst[x] = (quint16)(((a[x] & 0xF7DE) >> 1) + ((b[x] & 0xF7DE) >> 1) + (a[x] & b[x] & 0x0821));
+        } else if (mode == 3) {                 // Disabled: hanya baris field aktif, baris lain hitam -> berkedip
+            if ((y & 1u) == (unsigned)field) memcpy(dst, src + y * pitch, w * 2);
+            else memset(dst, 0, w * 2);
+        } else {
+            unsigned sy = (y & ~1u) + field;
+            if (sy >= h) sy = h - 1;
+            memcpy(dst, src + sy * pitch, w * 2);
+        }
+    }
+}
+
 void Core::videoCb(const void* d, unsigned w, unsigned h, size_t pitch) {
     if (!d) return;                                   // frame di-skip oleh core
     Core& c = get();
@@ -164,6 +184,12 @@ void Core::videoCb(const void* d, unsigned w, unsigned h, size_t pitch) {
         if (w >= 512 && h > 256) c.m_seenHi = true;
         else if (c.m_seenHi || c.m_bootCount > 600) c.m_inBoot = false;
         if (c.m_bootCount > 1800) c.m_inBoot = false;   // pengaman (game yang tetap hi-res)
+    }
+    if (c.m_deint && h > 256 && w && c.m_fmt == RETRO_PIXEL_FORMAT_RGB565) {
+        c.m_dbuf.resize(w * h * 2);
+        c.m_field ^= 1;
+        deinterlace565((const uchar*)d, pitch, (quint16*)c.m_dbuf.data(), w, h, c.m_deint, c.m_field);
+        d = c.m_dbuf.constData(); pitch = w * 2;
     }
     const bool use16 = c.m_rgb16 || (c.m_boot16 && c.m_inBoot);
     if (c.m_bilinear && c.m_fmt != RETRO_PIXEL_FORMAT_XRGB8888 && !c.m_raw && w == 320 && h == 240) {
@@ -337,6 +363,7 @@ bool Core::load(const QString& iso, const QString& sys, const QString& save) {
     c.m_frame = QImage();
     // Nokia E6 Symbian Anna (ARM11, dynarec ari64 bila tersedia): optimasi beban CPU & GPU Unai
     logOpen();
+    c.m_asked.clear();
     logPrint("NPSX load: %s", iso.toLocal8Bit().constData());
     QDir().mkpath(QString::fromLocal8Bit(c.m_save.constData()));
     if (QFile::exists(c.guardPath())) {              // sesi sebelumnya crash saat dynarec aktif
@@ -355,7 +382,7 @@ bool Core::load(const QString& iso, const QString& sys, const QString& save) {
     defVar(c.m_vars, "pcsx_rearmed_frameskip_threshold", "33");
     c.m_vars["pcsx_rearmed_spu_reverb"] = "disabled";
     defVar(c.m_vars, "pcsx_rearmed_spu_interpolation", "gaussian");   // bisa diganti di menu CPU
-    c.m_vars["pcsx_rearmed_dithering"] = "disabled";
+    defVar(c.m_vars, "pcsx_rearmed_dithering", "disabled");   // diatur dari menu Video
     // Pencahayaan ON + fast_lighting agar warna rumput tetap hijau tetapi ringan di ARM11
     defVar(c.m_vars, "pcsx_rearmed_gpu_unai_lighting", "enabled");
     defVar(c.m_vars, "pcsx_rearmed_gpu_unai_fast_lighting", "enabled");
