@@ -175,9 +175,6 @@ static void deinterlace565(const uchar* src, size_t pitch, quint16* dst, unsigne
     }
 }
 
-extern "C" int npsx_poly_half;                      // dari patches/poly/patch_poly.py
-void Core::setPolyHalf(bool on) { npsx_poly_half = on ? 1 : 0; }
-
 void Core::videoCb(const void* d, unsigned w, unsigned h, size_t pitch) {
     if (!d) return;                                   // frame di-skip oleh core
     Core& c = get();
@@ -193,17 +190,6 @@ void Core::videoCb(const void* d, unsigned w, unsigned h, size_t pitch) {
         c.m_field ^= 1;
         deinterlace565((const uchar*)d, pitch, (quint16*)c.m_dbuf.data(), w, h, c.m_deint, c.m_field);
         d = c.m_dbuf.constData(); pitch = w * 2;
-    }
-    // Resolusi Gambar: perkecil (nearest) dengan rasio sumber dipertahankan. Tidak pernah memperbesar.
-    if (c.m_maxLines > 0 && h > (unsigned)c.m_maxLines && w && c.m_fmt == RETRO_PIXEL_FORMAT_RGB565) {
-        const unsigned th = c.m_maxLines, tw = ((w * th / h) + 1) & ~1u;
-        c.m_rbuf.resize(tw * th * 2);
-        quint16* out = (quint16*)c.m_rbuf.data();
-        for (unsigned y = 0; y < th; ++y) {
-            const quint16* src = (const quint16*)((const uchar*)d + (y * h / th) * pitch);
-            for (unsigned x = 0; x < tw; ++x) *out++ = src[x * w / tw];
-        }
-        d = c.m_rbuf.constData(); w = tw; h = th; pitch = tw * 2;
     }
     const bool use16 = c.m_rgb16 || (c.m_boot16 && c.m_inBoot);
     if (c.m_bilinear && c.m_fmt != RETRO_PIXEL_FORMAT_XRGB8888 && !c.m_raw && w == 320 && h == 240) {
@@ -343,7 +329,15 @@ size_t Core::audioBatchCb(const int16_t* d, size_t frames) {
     return frames;
 }
 void Core::pollCb() {}
-int16_t Core::inputCb(unsigned port, unsigned dev, unsigned, unsigned id) {
+static const unsigned NPSX_DUALSHOCK = RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_ANALOG, 1);
+void Core::setStick(int s, int x, int y) { if (s == 0 || s == 1) { m_axis[s][0] = x; m_axis[s][1] = y; } }
+void Core::setAnalogPad(bool on) {
+    if (on == m_analogPad) return;
+    m_analogPad = on;
+    if (m_running) retro_set_controller_port_device(0, on ? NPSX_DUALSHOCK : RETRO_DEVICE_JOYPAD);
+}
+int16_t Core::inputCb(unsigned port, unsigned dev, unsigned index, unsigned id) {
+    if (port == 0 && dev == RETRO_DEVICE_ANALOG && index < 2 && id < 2) return (int16_t)get().m_axis[index][id];
     if (port != 0 || dev != RETRO_DEVICE_JOYPAD || id > 15) return 0;
     return get().m_pad[id];
 }
@@ -418,6 +412,7 @@ bool Core::load(const QString& iso, const QString& sys, const QString& save) {
     retro_game_info gi; memset(&gi, 0, sizeof gi); gi.path = p.constData();
     if (!retro_load_game(&gi)) { logPrint("retro_load_game GAGAL"); retro_deinit(); if (c.m_drcGuard) QFile::remove(c.guardPath()); return false; }
     logPrint("retro_load_game ok");
+    if (c.m_analogPad) retro_set_controller_port_device(0, NPSX_DUALSHOCK);
     retro_system_av_info av; retro_get_system_av_info(&av);
     m_fps = av.timing.fps > 1 ? av.timing.fps : 60.0;
     if (m_lockFps > 0) updateLock();   // fps core sudah diketahui (NTSC 60 / PAL 50)

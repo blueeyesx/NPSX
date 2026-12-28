@@ -15,7 +15,7 @@
 
 // Kelompok tombol layar yang posisinya bisa digeser
 // Urutan angka dipertahankan agar posisi tersimpan lama tetap cocok (2=L1, 3=R1, 4=Select, 5=MENU, 6=PAD)
-enum { G_DPAD = 0, G_ACTION, G_L1, G_R1, G_SELECT, G_MENU, G_PAD, G_L2, G_START, G_R2, G_MACRO1, G_MACRO2, G_COUNT };
+enum { G_DPAD = 0, G_ACTION, G_L1, G_R1, G_SELECT, G_MENU, G_PAD, G_L2, G_START, G_R2, G_MACRO1, G_MACRO2, G_LSTICK, G_RSTICK, G_COUNT };
 
 class GlSurface;   // permukaan OpenGL ES (QGLWidget), hanya dibuat bila GPU = ON
 
@@ -48,10 +48,6 @@ private:
     bool m_showPad, m_menuOpen, m_touchSeen;
     int m_sel;                      // indeks item terpilih pada m_items
     int m_page;                     // 0 menu utama, 1 pengaturan, 2 tombol fisik, 3 tombol layar
-    QString m_gameKey; int m_irsScope, m_polyGlobal, m_polyGame; bool m_polyGameSet;
-    void stepRes(int dir);
-    int m_halfGlobal, m_halfGame;       // global: 0 Penuh, 1 Setengah; per-game: -1 ikuti global
-    void stepHalf(int dir);
     int m_waitAct;                  // >=0: menunggu penekanan tombol fisik untuk aksi ini
     QMap<int, unsigned> m_keymap;   // kode tombol fisik -> id joypad
     // Setelan (disimpan lewat QSettings)
@@ -65,6 +61,11 @@ private:
     quint32 macroMask() const;
     void stepMacro(int i, int dir);
     void drawMacro(QPainter& p, const QRect& r, int fn, int idx, bool down);
+    int m_analog;                   // 0 None, 1 Kanan, 2 Kiri, 3 Kanan & Kiri
+    QRect m_stickRect[2];           // 0 kiri, 1 kanan; kosong bila tidak dipakai
+    bool m_stickHeld[2]; QPoint m_stickPt[2];
+    void updateSticks(QList<QPoint>& pts);
+    void paintSticks(QPainter& p);
     QPoint m_off[G_COUNT];          // pergeseran tiap kelompok tombol layar
     // Editor posisi
     bool m_editing; int m_dragGrp; QPoint m_dragStart, m_dragOff0;

@@ -14,6 +14,8 @@ public:
     void unload();
     void runFrame();                 // satu frame emulasi
     void setButton(unsigned id, bool down);
+    void setAnalogPad(bool on);                          // true = DualShock, false = pad digital
+    void setStick(int stick, int x, int y);              // stick 0 kiri, 1 kanan; -32767..32767
     bool pressed(unsigned id) const { return id < 16 && m_pad[id] != 0; }   // untuk efek tombol ditekan
     const QImage& frame() const { return m_frame; }
     bool running() const { return m_running; }
@@ -45,8 +47,6 @@ public:
     void setRaw(bool on) { m_raw = on; }
     // Deinterlacing (hanya gambar 480 baris): 0 Progressive, 1 Blend, 2 Bob, 3 Disabled
     void setDeint(int m) { m_deint = m; }
-    void setPolyHalf(bool on);                       // 3D/poligon setengah resolusi (patch gpu_unai)
-    void setMaxLines(int n) { m_maxLines = n; }     // batas tinggi gambar; 0 = asli
     // true bila core pernah meminta opsi ini (artinya opsi didukung)
     bool queried(const char* k) const { return m_asked.contains(QByteArray(k)); }
     quint32 frameCount() const { return m_frames; }          // naik tiap frame baru yang digambar core
@@ -71,11 +71,10 @@ public:
     static void pollCb();
     static int16_t inputCb(unsigned port, unsigned dev, unsigned idx, unsigned id);
 private:
-    Core() : m_running(false), m_fmt(RETRO_PIXEL_FORMAT_RGB565), m_fps(60.0), m_dirty(false), m_rgb16(true), m_raw(false), m_native(false), m_full32(false), m_bilinear(false), m_boot16(false), m_inBoot(false), m_seenHi(false), m_bootCount(0), m_frames(0), m_absCb(0), m_vol(50), m_cpuClk(50), m_dynarec(false), m_drcGuard(false), m_drcCrashed(false), m_okFrames(0), m_halfSkip(false), m_hsToggle(false), m_lockFps(0), m_lockIv(0), m_lockCore(false), m_deint(0), m_field(0), m_maxLines(0) { for(int i=0;i<16;i++) m_pad[i]=0; }
+    Core() : m_running(false), m_fmt(RETRO_PIXEL_FORMAT_RGB565), m_fps(60.0), m_dirty(false), m_rgb16(true), m_raw(false), m_native(false), m_full32(false), m_bilinear(false), m_boot16(false), m_inBoot(false), m_seenHi(false), m_bootCount(0), m_frames(0), m_absCb(0), m_vol(50), m_cpuClk(50), m_dynarec(false), m_drcGuard(false), m_drcCrashed(false), m_okFrames(0), m_halfSkip(false), m_hsToggle(false), m_lockFps(0), m_lockIv(0), m_lockCore(false), m_deint(0), m_field(0) { for(int i=0;i<16;i++) m_pad[i]=0; m_axis[0][0]=m_axis[0][1]=m_axis[1][0]=m_axis[1][1]=0; m_analogPad=false; }
     bool m_halfSkip, m_hsToggle;
     int m_deint, m_field; QByteArray m_dbuf;
     QMap<QByteArray, bool> m_asked;
-    int m_maxLines; QByteArray m_rbuf;
     int m_lockFps, m_lockIv; bool m_lockCore;
     bool m_running; int m_fmt; double m_fps; bool m_dirty; bool m_rgb16; bool m_raw;
     bool m_native; bool m_full32; bool m_bilinear; bool m_boot16; bool m_inBoot; bool m_seenHi; int m_bootCount;
@@ -85,6 +84,7 @@ private:
     void (*m_absCb)(bool, unsigned, bool);                  // audio buffer status (agar auto-frameskip aktif)
     QImage m_frame; QByteArray m_sys, m_save;
     int m_pad[16];
+    int m_axis[2][2]; bool m_analogPad;
     QMap<QByteArray, QByteArray> m_vars;
     friend class AudioOut;
 };
