@@ -175,6 +175,9 @@ static void deinterlace565(const uchar* src, size_t pitch, quint16* dst, unsigne
     }
 }
 
+extern "C" int npsx_poly_half;                      // dari patches/poly/patch_poly.py
+void Core::setPolyHalf(bool on) { npsx_poly_half = on ? 1 : 0; }
+
 void Core::videoCb(const void* d, unsigned w, unsigned h, size_t pitch) {
     if (!d) return;                                   // frame di-skip oleh core
     Core& c = get();
@@ -190,6 +193,17 @@ void Core::videoCb(const void* d, unsigned w, unsigned h, size_t pitch) {
         c.m_field ^= 1;
         deinterlace565((const uchar*)d, pitch, (quint16*)c.m_dbuf.data(), w, h, c.m_deint, c.m_field);
         d = c.m_dbuf.constData(); pitch = w * 2;
+    }
+    // Resolusi Gambar: perkecil (nearest) dengan rasio sumber dipertahankan. Tidak pernah memperbesar.
+    if (c.m_maxLines > 0 && h > (unsigned)c.m_maxLines && w && c.m_fmt == RETRO_PIXEL_FORMAT_RGB565) {
+        const unsigned th = c.m_maxLines, tw = ((w * th / h) + 1) & ~1u;
+        c.m_rbuf.resize(tw * th * 2);
+        quint16* out = (quint16*)c.m_rbuf.data();
+        for (unsigned y = 0; y < th; ++y) {
+            const quint16* src = (const quint16*)((const uchar*)d + (y * h / th) * pitch);
+            for (unsigned x = 0; x < tw; ++x) *out++ = src[x * w / tw];
+        }
+        d = c.m_rbuf.constData(); w = tw; h = th; pitch = tw * 2;
     }
     const bool use16 = c.m_rgb16 || (c.m_boot16 && c.m_inBoot);
     if (c.m_bilinear && c.m_fmt != RETRO_PIXEL_FORMAT_XRGB8888 && !c.m_raw && w == 320 && h == 240) {

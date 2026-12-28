@@ -505,7 +505,7 @@ enum {
     MI_KEYRESET,                                                                          // halaman 4: Atur tombol fisik
     MI_PADON, MI_PADSIZE, MI_PADOP, MI_MACRO1, MI_MACRO2, MI_PADEDIT, MI_PADRESET,                              // halaman 5: Atur tombol layar
     MI_CPU = 90, MI_NOBLEND, MI_SINTERP, MI_LOG, MI_GLF, MI_VSYNC, MI_SCANLVL, MI_FPSLOCK, MI_DITHER, MI_DEINT,
-    MI_SCREEN = 120, MI_ASPECT, MI_INTSCALE, MI_CDTURBO,                                                  // menu & halaman 6: CPU
+    MI_SCREEN = 120, MI_ASPECT, MI_INTSCALE, MI_CDTURBO, MI_POLYHALF,                                                  // menu & halaman 6: CPU
     MI_KEY0 = 100                                                                         // 100..113 = aksi tombol
 };
 
@@ -647,6 +647,19 @@ EmuWidget::EmuWidget(QWidget* p) : QWidget(p), m_next(0), m_showPad(true), m_men
     loadKeys();
 }
 
+// Resolusi Gambar. Per-game punya posisi tambahan "Ikuti Global" sebelum None.
+void EmuWidget::stepRes(int dir) {
+    if (m_irsScope == 0) { m_polyGlobal = (m_polyGlobal + 12 + dir) % 12; return; }
+    const int v = ((m_polyGameSet ? m_polyGame + 1 : 0) + 13 + dir) % 13;
+    m_polyGameSet = (v != 0);
+    m_polyGame = m_polyGameSet ? v - 1 : m_polyGlobal;
+}
+
+void EmuWidget::stepHalf(int dir) {
+    if (m_irsScope == 0) m_halfGlobal ^= 1;
+    else m_halfGame = (m_halfGame + 1 + 3 + dir) % 3 - 1;
+}
+
 void EmuWidget::loadSettings() {
     QSettings s("NRetro", "NPSX");
     m_polyGlobal = s.value("resolution/global/poly3d", 0).toInt();
@@ -654,6 +667,9 @@ void EmuWidget::loadSettings() {
     m_polyGameSet = !m_gameKey.isEmpty() && s.contains("resolution/pergame/" + m_gameKey + "/poly3d");
     m_polyGame = m_polyGameSet ? s.value("resolution/pergame/" + m_gameKey + "/poly3d", m_polyGlobal).toInt() : m_polyGlobal;
     if (m_polyGame < 0 || m_polyGame > 11) { m_polyGame = m_polyGlobal; m_polyGameSet = false; }
+    m_halfGlobal = s.value("resolution/global/polyhalf", 0).toInt() == 1 ? 1 : 0;
+    m_halfGame = m_gameKey.isEmpty() ? -1 : s.value("resolution/pergame/" + m_gameKey + "/polyhalf", -1).toInt();
+    if (m_halfGame < -1 || m_halfGame > 1) m_halfGame = -1;
     m_light    = s.value("light", true).toBool();      // pencahayaan: wajib ON agar warna rumput benar
     m_blend    = s.value("blend", false).toBool();
     m_showFps  = s.value("showfps", false).toBool();
@@ -729,7 +745,12 @@ void EmuWidget::saveSettings() {
     QSettings s("NRetro", "NPSX");
     s.setValue("light", m_light); s.setValue("blend", m_blend); s.setValue("fastgpu", m_fastGpu); s.setValue("showfps", m_showFps); s.setValue("showlog", m_showLog); s.setValue("glfilter", m_glBilinear); s.setValue("glfilter2", m_glFilter); s.setValue("vsync", m_vsync); s.setValue("scanlvl", m_glScanLvl); s.setValue("fpslock", m_fpsLock);
     s.setValue("resolution/global/poly3d", m_polyGlobal);
-    if (!m_gameKey.isEmpty() && m_polyGameSet) s.setValue("resolution/pergame/" + m_gameKey + "/poly3d", m_polyGame);
+    s.setValue("resolution/global/polyhalf", m_halfGlobal);
+    if (!m_gameKey.isEmpty()) s.setValue("resolution/pergame/" + m_gameKey + "/polyhalf", m_halfGame);
+    if (!m_gameKey.isEmpty()) {
+        if (m_polyGameSet) s.setValue("resolution/pergame/" + m_gameKey + "/poly3d", m_polyGame);
+        else s.remove("resolution/pergame/" + m_gameKey + "/poly3d");
+    }
     s.setValue("dither", m_dither); s.setValue("deint", m_deint);
     s.setValue("aspect", m_aspect); s.setValue("intscale", m_intScale); s.setValue("cdturbo", m_cdTurbo);
     s.setValue("bootlogo", m_bootlogo); s.setValue("tstretch", m_stretch); s.setValue("askip", m_autoSkip); s.setValue("skip2", m_skip); s.setValue("noblend3", m_noBlend); s.setValue("ssimple", m_simpleSnd); s.setValue("cpuclk", Core::get().cpuClock()); s.setValue("drc2", Core::get().dynarec());
@@ -758,11 +779,17 @@ void EmuWidget::applySettings() {
     c.setRaw(m_filter != FLT_NONE);                 // filter butuh frame asli (resolusi PSX, RGB32)
     c.setVar("pcsx_rearmed_gpu_unai_lighting", m_light ? "enabled" : "disabled");
     c.setVar("pcsx_rearmed_gpu_unai_blending", m_blend ? "enabled" : "disabled");
-    c.setVar("pcsx_rearmed_gpu_unai_old_renderer", m_fastGpu ? "enabled" : "disabled");
+    c.setVar("pcsx_rearmed_gpu_unai_old_renderer", (m_fastGpu && (m_halfGame >= 0 ? m_halfGame : m_halfGlobal) != 1) ? "enabled" : "disabled");   // mode Setengah hanya ada di renderer baru
     c.setVar("pcsx_rearmed_show_bios_bootlogo", m_bootlogo ? "enabled" : "disabled");
     c.setVar("pcsx_rearmed_spu_interpolation", m_simpleSnd ? "simple" : "gaussian");
     c.setVar("pcsx_rearmed_dithering", m_dither ? "enabled" : "disabled");
     c.setDeint(m_deint);
+    c.setPolyHalf((m_halfGame >= 0 ? m_halfGame : m_halfGlobal) == 1);
+    {   // tinggi tiap pilihan: None, Auto, 160x120 ... 1080p (None/Auto = asli)
+        static const int lines[12] = { 0, 0, 120, 144, 192, 240, 360, 480, 540, 480, 720, 1080 };
+        const int v = m_polyGameSet ? m_polyGame : m_polyGlobal;
+        c.setMaxLines((v >= 0 && v < 12) ? lines[v] : 0);
+    }
     c.setVar("pcsx_rearmed_cd_turbo", m_cdTurbo ? "enabled" : "disabled");
     c.setFpsLock(m_fpsLock);
     c.setHalfSkip(m_fpsLock == 0 && m_skip == 4);          // 4 = Frameskip 1.5 (Auto: batas maksimum digilir 1 <-> 2)
@@ -1197,7 +1224,7 @@ void EmuWidget::layoutMenu() {
     } else if (m_page == 8) {
         ids << MI_IRS_GLOBAL << MI_IRS_GAME << MI_BACK;
     } else if (m_page == 9) {
-        ids << MI_POLY3D << MI_BACK;
+        ids << MI_POLYHALF << MI_POLY3D << MI_BACK;
     } else if (m_page == 6) {
         ids << MI_DRC << MI_CLOCK << MI_CDTURBO << MI_GLF << MI_SCANLVL << MI_VSYNC << MI_NOBLEND << MI_SINTERP << MI_FASTGPU << MI_LOG << MI_BACK;
     } else if (m_page == 1) {
@@ -1263,10 +1290,14 @@ QString EmuWidget::itemText(int id) const {
     case MI_IRS:      return "Independent Resolution Scaling  >";
     case MI_IRS_GLOBAL: return "Pengaturan Global  >";
     case MI_IRS_GAME: return "Pengaturan Per-Game  >";
+    case MI_POLYHALF: {
+        const int v = m_irsScope == 0 ? m_halfGlobal : m_halfGame;
+        return QString("3D / Polygon: ") + (v < 0 ? "Ikuti Global" : v ? "Setengah" : "Penuh"); }
     case MI_POLY3D: {
         static const char* names[12] = { "None", "Auto", "160x120", "192x144", "256x192", "320x240", "360p", "480p", "540p", "640x480", "720p", "1080p" };
         int v = m_irsScope == 0 ? m_polyGlobal : (m_polyGameSet ? m_polyGame : m_polyGlobal);
-        return QString("3D / Polygon: ") + names[(v >= 0 && v < 12) ? v : 0];
+        if (m_irsScope == 1 && !m_polyGameSet) return "Resolusi Gambar: Ikuti Global";
+        return QString("Resolusi Gambar: ") + names[(v >= 0 && v < 12) ? v : 0];
     }
     case MI_AUDIO:    return "Audio  >";
     case MI_CONTROLS: return "Atur tombol  >";
@@ -1393,9 +1424,11 @@ void EmuWidget::activate(int id) {
     case MI_IRS:      goPage(8, 0); return;
     case MI_IRS_GLOBAL: m_irsScope = 0; goPage(9, 0); return;
     case MI_IRS_GAME: m_irsScope = 1; goPage(9, 0); return;
+    case MI_POLYHALF:
+        stepHalf(1);
+        break;
     case MI_POLY3D:
-        if (m_irsScope == 0) m_polyGlobal = (m_polyGlobal + 1) % 12;
-        else { m_polyGame = ((m_polyGameSet ? m_polyGame : m_polyGlobal) + 1) % 12; m_polyGameSet = true; }
+        stepRes(1);
         break;
     case MI_AUDIO:    goPage(2, 0); return;
     case MI_CONTROLS: goPage(3, 0); return;
@@ -2123,11 +2156,12 @@ void EmuWidget::navStep(int k) {
         } else if (id == MI_MACRO1 || id == MI_MACRO2) {
             stepMacro(id == MI_MACRO1 ? 0 : 1, k == Qt::Key_Right ? 1 : -1);
             layoutButtons(); buildPadPixmaps(); saveSettings();
+        } else if (id == MI_POLYHALF) {
+            stepHalf(k == Qt::Key_Right ? 1 : -1);
+            applySettings(); saveSettings();
         } else if (id == MI_POLY3D) {
-            int v = m_irsScope == 0 ? m_polyGlobal : (m_polyGameSet ? m_polyGame : m_polyGlobal);
-            v = (v + (k == Qt::Key_Right ? 1 : 11)) % 12;
-            if (m_irsScope == 0) m_polyGlobal = v; else { m_polyGame = v; m_polyGameSet = true; }
-            saveSettings();
+            stepRes(k == Qt::Key_Right ? 1 : -1);
+            applySettings(); saveSettings();
         } else if (id == MI_FILTER) {
             stepFilter(k == Qt::Key_Right ? 1 : -1);
             applySettings(); saveSettings();

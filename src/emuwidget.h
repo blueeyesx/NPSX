@@ -49,6 +49,9 @@ private:
     int m_sel;                      // indeks item terpilih pada m_items
     int m_page;                     // 0 menu utama, 1 pengaturan, 2 tombol fisik, 3 tombol layar
     QString m_gameKey; int m_irsScope, m_polyGlobal, m_polyGame; bool m_polyGameSet;
+    void stepRes(int dir);
+    int m_halfGlobal, m_halfGame;       // global: 0 Penuh, 1 Setengah; per-game: -1 ikuti global
+    void stepHalf(int dir);
     int m_waitAct;                  // >=0: menunggu penekanan tombol fisik untuk aksi ini
     QMap<int, unsigned> m_keymap;   // kode tombol fisik -> id joypad
     // Setelan (disimpan lewat QSettings)
