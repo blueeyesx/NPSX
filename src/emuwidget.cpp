@@ -8,6 +8,8 @@
 #include <QMouseEvent>
 #include <QSettings>
 #include <QFile>
+#include <QFileInfo>
+#include <QCryptographicHash>
 #include <QKeySequence>
 #ifdef SYMBIAN_BUILD
 #include <coecntrl.h>
@@ -498,6 +500,7 @@ enum {
     MI_RESUME = 0, MI_SAVE, MI_LOAD, MI_SLOT, MI_VIDEO, MI_AUDIO, MI_CONTROLS, MI_EXIT,  // halaman 0: Menu
     MI_VIEW, MI_CLOCK, MI_DRC, MI_ASKIP, MI_SKIP, MI_FASTGPU, MI_FPS, MI_BOOT, MI_LIGHT, MI_BLEND, MI_FILTER, MI_BACK, // halaman 1: Video
     MI_VOL, MI_VOLP, MI_STRETCH,                                                                        // halaman 2: Audio
+    MI_IRS = 160, MI_IRS_GLOBAL, MI_IRS_GAME, MI_POLY3D,
     MI_KEYS, MI_PADMENU,                                                                  // halaman 3: Atur tombol
     MI_KEYRESET,                                                                          // halaman 4: Atur tombol fisik
     MI_PADON, MI_PADSIZE, MI_PADOP, MI_MACRO1, MI_MACRO2, MI_PADEDIT, MI_PADRESET,                              // halaman 5: Atur tombol layar
@@ -627,7 +630,7 @@ static int stepVol(int v, int dir) {
 EmuWidget::EmuWidget(QWidget* p) : QWidget(p), m_next(0), m_showPad(true), m_menuOpen(false),
     m_touchSeen(false), m_sel(0), m_page(0), m_waitAct(-1), m_light(true), m_blend(false), m_fastGpu(true), m_showFps(false),
     m_bootlogo(true), m_stretch(true), m_skip(0), m_autoSkip(true), m_noBlend(true), m_simpleSnd(false), m_slot(1), m_view(0), m_vol(50), m_filter(0), m_fimgFc(0), m_fimgEff(-1), m_padSize(1), m_padOpIdx(1),
-    m_editing(false), m_dragGrp(-1), m_lastFc(0), m_navKey(0) {
+    m_editing(false), m_dragGrp(-1), m_lastFc(0), m_navKey(0), m_irsScope(0), m_polyGlobal(0), m_polyGame(0), m_polyGameSet(false) {
     m_fpsRun = m_fpsDraw = 0; m_fpsT = 0;
     m_keyMask = 0; m_touchMask = 0; m_showLog = false;
     m_gpu = false; m_glBilinear = true; m_glFilter = 0; m_glScanLvl = 3; m_fpsLock = 0; m_dither = 0; m_deint = 0; m_aspect = 0; m_intScale = false; m_cdTurbo = false; m_nextDraw = 0.0; m_vsync = false; m_gpuGuard = false; m_gl = 0; m_glRebuilds = 0;
@@ -646,6 +649,11 @@ EmuWidget::EmuWidget(QWidget* p) : QWidget(p), m_next(0), m_showPad(true), m_men
 
 void EmuWidget::loadSettings() {
     QSettings s("NRetro", "NPSX");
+    m_polyGlobal = s.value("resolution/global/poly3d", 0).toInt();
+    if (m_polyGlobal < 0 || m_polyGlobal > 11) m_polyGlobal = 0;
+    m_polyGameSet = !m_gameKey.isEmpty() && s.contains("resolution/pergame/" + m_gameKey + "/poly3d");
+    m_polyGame = m_polyGameSet ? s.value("resolution/pergame/" + m_gameKey + "/poly3d", m_polyGlobal).toInt() : m_polyGlobal;
+    if (m_polyGame < 0 || m_polyGame > 11) { m_polyGame = m_polyGlobal; m_polyGameSet = false; }
     m_light    = s.value("light", true).toBool();      // pencahayaan: wajib ON agar warna rumput benar
     m_blend    = s.value("blend", false).toBool();
     m_showFps  = s.value("showfps", false).toBool();
@@ -720,6 +728,8 @@ void EmuWidget::loadSettings() {
 void EmuWidget::saveSettings() {
     QSettings s("NRetro", "NPSX");
     s.setValue("light", m_light); s.setValue("blend", m_blend); s.setValue("fastgpu", m_fastGpu); s.setValue("showfps", m_showFps); s.setValue("showlog", m_showLog); s.setValue("glfilter", m_glBilinear); s.setValue("glfilter2", m_glFilter); s.setValue("vsync", m_vsync); s.setValue("scanlvl", m_glScanLvl); s.setValue("fpslock", m_fpsLock);
+    s.setValue("resolution/global/poly3d", m_polyGlobal);
+    if (!m_gameKey.isEmpty() && m_polyGameSet) s.setValue("resolution/pergame/" + m_gameKey + "/poly3d", m_polyGame);
     s.setValue("dither", m_dither); s.setValue("deint", m_deint);
     s.setValue("aspect", m_aspect); s.setValue("intscale", m_intScale); s.setValue("cdturbo", m_cdTurbo);
     s.setValue("bootlogo", m_bootlogo); s.setValue("tstretch", m_stretch); s.setValue("askip", m_autoSkip); s.setValue("skip2", m_skip); s.setValue("noblend3", m_noBlend); s.setValue("ssimple", m_simpleSnd); s.setValue("cpuclk", Core::get().cpuClock()); s.setValue("drc2", Core::get().dynarec());
@@ -825,6 +835,9 @@ unsigned EmuWidget::keyToId(int k) const {
 
 // ---------- jalannya emulasi ----------
 bool EmuWidget::start(const QString& path) {
+    QString gamePath = QFileInfo(path).canonicalFilePath();
+    if (gamePath.isEmpty()) gamePath = QFileInfo(path).absoluteFilePath();
+    m_gameKey = QString::fromLatin1(QCryptographicHash::hash(gamePath.toLower().toUtf8(), QCryptographicHash::Sha1).toHex());
     loadSettings();
     applySettings();
     m_menuOpen = false; m_editing = false; m_touchSeen = false; m_page = 0; m_waitAct = -1;
@@ -1164,6 +1177,8 @@ void EmuWidget::buildPadPixmaps() {
 
 // ---------- menu ----------
 QString EmuWidget::pageTitle() const {
+    if (m_page == 8) return "Independent Resolution Scaling";
+    if (m_page == 9) return m_irsScope == 0 ? "Pengaturan Global" : "Pengaturan Per-Game";
     if (m_page == 6) return "CPU";
     if (m_page == 7) return "Layar & gambar";
     if (m_page == 1) return "Video";
@@ -1178,7 +1193,11 @@ void EmuWidget::layoutMenu() {
     m_items.clear();
     QList<int> ids;
     if (m_page == 0) {
-        ids << MI_RESUME << MI_SAVE << MI_LOAD << MI_SLOT << MI_CPU << MI_VIDEO << MI_AUDIO << MI_CONTROLS << MI_EXIT;
+        ids << MI_RESUME << MI_SAVE << MI_LOAD << MI_SLOT << MI_CPU << MI_VIDEO << MI_IRS << MI_AUDIO << MI_CONTROLS << MI_EXIT;
+    } else if (m_page == 8) {
+        ids << MI_IRS_GLOBAL << MI_IRS_GAME << MI_BACK;
+    } else if (m_page == 9) {
+        ids << MI_POLY3D << MI_BACK;
     } else if (m_page == 6) {
         ids << MI_DRC << MI_CLOCK << MI_CDTURBO << MI_GLF << MI_SCANLVL << MI_VSYNC << MI_NOBLEND << MI_SINTERP << MI_FASTGPU << MI_LOG << MI_BACK;
     } else if (m_page == 1) {
@@ -1241,6 +1260,14 @@ QString EmuWidget::itemText(int id) const {
     case MI_LOG:      return QString("Tampilkan log: ") + (m_showLog ? "ON" : "OFF");
     case MI_SINTERP:  return QString("Interpolasi suara simple: ") + (m_simpleSnd ? "ON" : "OFF");
     case MI_VIDEO:    return "Video  >";
+    case MI_IRS:      return "Independent Resolution Scaling  >";
+    case MI_IRS_GLOBAL: return "Pengaturan Global  >";
+    case MI_IRS_GAME: return "Pengaturan Per-Game  >";
+    case MI_POLY3D: {
+        static const char* names[12] = { "None", "Auto", "160x120", "192x144", "256x192", "320x240", "360p", "480p", "540p", "640x480", "720p", "1080p" };
+        int v = m_irsScope == 0 ? m_polyGlobal : (m_polyGameSet ? m_polyGame : m_polyGlobal);
+        return QString("3D / Polygon: ") + names[(v >= 0 && v < 12) ? v : 0];
+    }
     case MI_AUDIO:    return "Audio  >";
     case MI_CONTROLS: return "Atur tombol  >";
     case MI_EXIT:     return "Keluar ke daftar game";
@@ -1307,7 +1334,9 @@ void EmuWidget::goPage(int page, int sel) {
 }
 
 void EmuWidget::backPage() {
-    if (m_page == 7) goPage(1, 2);
+    if (m_page == 9) goPage(8, m_irsScope == 0 ? 0 : 1);
+    else if (m_page == 8) goPage(0, 6);
+    else if (m_page == 7) goPage(1, 2);
     else if (m_page == 6) goPage(0, 4);
     else if (m_page == 1) goPage(0, 5);
     else if (m_page == 2) goPage(0, 6);
@@ -1361,6 +1390,13 @@ void EmuWidget::activate(int id) {
     case MI_SINTERP:  m_simpleSnd = !m_simpleSnd; break;
     case MI_LOG:      m_showLog = !m_showLog; break;
     case MI_VIDEO:    goPage(1, 0); return;
+    case MI_IRS:      goPage(8, 0); return;
+    case MI_IRS_GLOBAL: m_irsScope = 0; goPage(9, 0); return;
+    case MI_IRS_GAME: m_irsScope = 1; goPage(9, 0); return;
+    case MI_POLY3D:
+        if (m_irsScope == 0) m_polyGlobal = (m_polyGlobal + 1) % 12;
+        else { m_polyGame = ((m_polyGameSet ? m_polyGame : m_polyGlobal) + 1) % 12; m_polyGameSet = true; }
+        break;
     case MI_AUDIO:    goPage(2, 0); return;
     case MI_CONTROLS: goPage(3, 0); return;
     case MI_KEYS:     goPage(4, 0); return;
@@ -2087,6 +2123,11 @@ void EmuWidget::navStep(int k) {
         } else if (id == MI_MACRO1 || id == MI_MACRO2) {
             stepMacro(id == MI_MACRO1 ? 0 : 1, k == Qt::Key_Right ? 1 : -1);
             layoutButtons(); buildPadPixmaps(); saveSettings();
+        } else if (id == MI_POLY3D) {
+            int v = m_irsScope == 0 ? m_polyGlobal : (m_polyGameSet ? m_polyGame : m_polyGlobal);
+            v = (v + (k == Qt::Key_Right ? 1 : 11)) % 12;
+            if (m_irsScope == 0) m_polyGlobal = v; else { m_polyGame = v; m_polyGameSet = true; }
+            saveSettings();
         } else if (id == MI_FILTER) {
             stepFilter(k == Qt::Key_Right ? 1 : -1);
             applySettings(); saveSettings();
