@@ -54,4 +54,9 @@ if not calls or not resets or not m:
     sys.exit("patch poly GAGAL: calls=%d resets=%d (versi gpu_unai berbeda)" % (calls, resets))
 s = s[:m.start()] + HELPER + "\n" + s[m.start():]
 p.write_text(s, encoding="utf-8")
-print("patch poly OK: %d span, %d awal segitiga" % (calls, resets))
+# Core memakai PARTIAL_LINKING: simbol yang tidak terdaftar di sini disembunyikan objcopy
+ext = Path(sys.argv[1]) / "frontend/libretro-extern"
+t = ext.read_text(encoding="utf-8")
+if "npsx_poly_half" not in t.split():
+    ext.write_text(t.rstrip("\n") + "\nnpsx_poly_half\n", encoding="utf-8", newline="\n")
+print("patch poly v6 OK: %d span, %d awal segitiga, simbol npsx_poly_half terdaftar" % (calls, resets))
