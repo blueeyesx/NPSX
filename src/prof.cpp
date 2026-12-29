@@ -43,7 +43,14 @@ extern "C" void npsx_prof_add(int id, unsigned t0) {
 struct npsx_prof_mark { int id; unsigned t0; };
 extern "C" void npsx_prof_leave(struct npsx_prof_mark* m) { npsx_prof_add(m->id, m->t0); }
 
+static unsigned g_vw = 0, g_vh = 0, g_vn = 0, g_vnull = 0;
+void npsx_prof_video(const void* d, unsigned w, unsigned h) {
+    if (!d) { ++g_vnull; return; }
+    ++g_vn; g_vw = w; g_vh = h;
+}
+
 static void reset(unsigned now) {
+    g_vn = g_vnull = 0;
     for (int i = 0; i < PROF_N; ++i) { g_sum[i] = 0; g_cnt[i] = 0; }
     g_frames = 0; g_start = now;
 }
@@ -63,8 +70,8 @@ void npsx_prof_frame() {
     const int draw = per(g_sum[PROF_DRAW]), swap = per(g_sum[PROF_SWAP]);
     int cpu = run - gpu - spu - vid - aud; if (cpu < 0) cpu = 0;
     int rest = wall - run - draw - swap; if (rest < 0) rest = 0;
-    npsx_log("PROF ms/frame: total=%d.%d | cpu=%d.%d gpu=%d.%d spu=%d.%d konversi=%d.%d audio=%d.%d | tampil=%d.%d swap=%d.%d sisa=%d.%d | gambar=%u/120 panggilanGPU=%u timer=%uHz",
+    npsx_log("PROF ms/frame: total=%d.%d | cpu=%d.%d gpu=%d.%d spu=%d.%d konversi=%d.%d audio=%d.%d | tampil=%d.%d swap=%d.%d sisa=%d.%d | gambar=%u/120 panggilanGPU=%u timer=%uHz video=%ux%u salin=%u kosong=%u",
              F(wall), F(cpu), F(gpu), F(spu), F(vid), F(aud), F(draw), F(swap), F(rest),
-             g_cnt[PROF_DRAW], g_cnt[PROF_GPU], g_hz);
+             g_cnt[PROF_DRAW], g_cnt[PROF_GPU], g_hz, g_vw, g_vh, g_vn, g_vnull);
     reset(now);
 }

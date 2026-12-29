@@ -185,6 +185,7 @@ static void deinterlace565(const uchar* src, size_t pitch, quint16* dst, unsigne
 }
 
 void Core::videoCb(const void* d, unsigned w, unsigned h, size_t pitch) {
+    npsx_prof_video(d, w, h);
     if (!d) return;                                   // frame di-skip oleh core
     ProfScope prof(PROF_VIDEO);
     Core& c = get();

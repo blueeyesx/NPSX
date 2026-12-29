@@ -5,6 +5,7 @@ extern "C" {
 unsigned npsx_prof_enter(void);                 // waktu mulai (tik)
 void npsx_prof_add(int id, unsigned t0);
 }
+void npsx_prof_video(const void* d, unsigned w, unsigned h);   // ukuran & jumlah gambar dari core
 void npsx_prof_frame();                          // panggil sekali tiap retro_run
 struct ProfScope {
     int id; unsigned t0;
