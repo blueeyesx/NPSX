@@ -9,7 +9,15 @@
 #include <QTime>
 // Log ke E:\PS1\npsx.log (di-flush tiap baris, supaya tetap ada walau aplikasi crash)
 static FILE* g_log = 0;
-static void logOpen() { if (g_log) fclose(g_log); g_log = fopen("E:/PS1/npsx.log", "w"); }
+static bool g_logOn = true;
+static void logOpen() { if (g_log) fclose(g_log); g_log = g_logOn ? fopen("E:/PS1/npsx.log", "w") : 0; }
+// Menu CPU > Log: OFF menutup berkas sehingga tidak ada penulisan sama sekali.
+void npsx_log_enable(bool on) {
+    if (on == g_logOn) return;
+    g_logOn = on;
+    if (!on && g_log) { fclose(g_log); g_log = 0; }
+    else if (on && !g_log) g_log = fopen("E:/PS1/npsx.log", "a");
+}
 static void logPrint(const char* fmt, ...) {
     if (!g_log) return;
     va_list ap; va_start(ap, fmt); vfprintf(g_log, fmt, ap); va_end(ap);

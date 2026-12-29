@@ -34,6 +34,7 @@
 
 extern "C" void npsx_audio_set_stretch(int on);   // symbian_audio.cpp
 void npsx_log(const char* fmt, ...);   // core.cpp
+void npsx_log_enable(bool on);
 
 #ifdef NPSX_GL
 // Diagnosis: OR dari 256 piksel contoh frame. 0 berarti frame dari core memang hitam (bukan masalah GL).
@@ -74,7 +75,7 @@ public:
 #endif
 #ifdef NPSX_GLRAW
         m_prog = 0; m_texV = 0; m_texU = 0; m_uTex = m_uSwap = m_uOpq = 0; m_ok = false; m_failSent = false;
-        m_texM = 0; m_uScan = m_uMask = -1; m_maskH = m_maskSrc = m_maskLvl = 0; m_vs = -1;
+        m_texM = 0; m_fx[0] = m_fx[1] = 0; m_uScan = m_uMask = -1; m_maskH = m_maskSrc = m_maskLvl = 0; m_vs = -1;
         m_vw = m_vh = m_vfmt = 0; m_uw = m_uh = m_ufmt = 0; m_sig = 0; m_n = 0;
 #endif
         setAttribute(Qt::WA_AcceptTouchEvents);
@@ -118,6 +119,7 @@ public:
                     if (m_texU) glDeleteTextures(1, &m_texU);
                     if (m_texM) glDeleteTextures(1, &m_texM);
                     if (m_prog) glDeleteProgram(m_prog);
+                    for (int i = 0; i < 2; ++i) if (m_fx[i]) glDeleteProgram(m_fx[i]);
                 }
                 eglMakeCurrent(m_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
                 if (m_surf != EGL_NO_SURFACE) eglDestroySurface(m_dpy, m_surf);
@@ -242,6 +244,21 @@ protected:
         if (!ok) { char buf[256]; GLsizei n = 0; buf[0] = 0; glGetShaderInfoLog(sh, 255, &n, buf); buf[n > 0 && n < 256 ? n : 0] = 0; npsx_log("GL shader gagal (id=%u): %s", (unsigned)sh, buf); }
         return sh;
     }
+    // Shader tambahan hanya untuk gambar game. Mengembalikan 0 bila gagal (dipakai shader biasa).
+    static GLuint buildFx(const char* vs, const char* body) {
+        const char* head = "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n"
+                           "varying vec2 v_uv; uniform sampler2D u_tex; uniform float u_swap; uniform vec2 u_size; uniform vec2 u_scale;\n";
+        const QByteArray src = QByteArray(head) + body;
+        GLuint v = compileSh(GL_VERTEX_SHADER, vs), f = compileSh(GL_FRAGMENT_SHADER, src.constData());
+        GLuint p = glCreateProgram();
+        glAttachShader(p, v); glAttachShader(p, f);
+        glBindAttribLocation(p, 0, "a_pos"); glBindAttribLocation(p, 1, "a_uv");
+        glLinkProgram(p);
+        glDeleteShader(v); glDeleteShader(f);
+        GLint ok = 0; glGetProgramiv(p, GL_LINK_STATUS, &ok);
+        if (!ok) { npsx_log("GL shader filter gagal"); glDeleteProgram(p); return 0; }
+        return p;
+    }
     void initializeGL() {
         npsx_log("GL raw: initializeGL");
         m_spr.clear();   // konteks baru: id tekstur lama tidak berlaku
@@ -272,6 +289,18 @@ protected:
         if (!ok) { char buf[256]; GLsizei n = 0; glGetProgramInfoLog(m_prog, 255, &n, buf); buf[n] = 0; npsx_log("GL link gagal: %s", buf); }
         m_uTex = glGetUniformLocation(m_prog, "u_tex"); m_uSwap = glGetUniformLocation(m_prog, "u_swap"); m_uOpq = glGetUniformLocation(m_prog, "u_opq");
         m_uScan = glGetUniformLocation(m_prog, "u_scan"); m_uMask = glGetUniformLocation(m_prog, "u_mask");
+        // Sharp Bilinear: piksel tetap tajam, hanya tepi antar-piksel yang dihaluskan.
+        m_fx[0] = buildFx(vs,
+            "void main() { vec2 t = v_uv * u_size; vec2 f = fract(t) - 0.5; vec2 r = 0.5 - 0.5 / u_scale;\n"
+            "  vec2 m = (f - clamp(f, -r, r)) * u_scale + 0.5;\n"
+            "  vec4 c = texture2D(u_tex, (floor(t) + m) / u_size); if (u_swap > 0.5) c = c.bgra; gl_FragColor = vec4(c.rgb, 1.0); }\n");
+        // CRT ringan: garis pindai per baris game + kisi warna tipis. u_size = ukuran baris logis.
+        m_fx[1] = buildFx(vs,
+            "void main() { vec4 c = texture2D(u_tex, v_uv); if (u_swap > 0.5) c = c.bgra;\n"
+            "  float d = fract(v_uv.y * u_size.y) * 2.0 - 1.0; float line = 1.0 - 0.35 * d * d;\n"
+            "  float x = mod(floor(gl_FragCoord.x), 3.0);\n"
+            "  vec3 mask = x < 0.5 ? vec3(1.0, 0.85, 0.85) : (x < 1.5 ? vec3(0.85, 1.0, 0.85) : vec3(0.85, 0.85, 1.0));\n"
+            "  gl_FragColor = vec4(c.rgb * mask * line * 1.18, 1.0); }\n");
         glGenTextures(1, &m_texV); glGenTextures(1, &m_texU); glGenTextures(1, &m_texM);
         {   // mask scanline awal 1x1 putih (unit tekstur 1), supaya tidak pernah "tidak lengkap"
             const GLubyte w1[4] = { 255, 255, 255, 255 };
@@ -383,14 +412,27 @@ protected:
             if (lg) npsx_log("GL raw #%d: video %dx%d %s", m_n, img->width(), img->height(), rgb16 ? "RGB565" : "RGBA8888");
             upload(m_texV, img->width(), img->height(), rgb16 ? GL_RGB : GL_RGBA,
                    rgb16 ? GL_UNSIGNED_SHORT_5_6_5 : GL_UNSIGNED_BYTE, img->constBits(), m_vw, m_vh, m_vfmt,
-                   smooth || m_emu->m_glFilter == 0, m_linV);
+                   smooth || m_emu->m_glFilter == 0 || m_emu->m_glFilter >= 3, m_linV);
             if (lg) npsx_log("GL raw #%d: video terunggah", m_n);
             glUniform1f(m_uSwap, rgb16 ? 0.0f : 1.0f);
             glUniform1f(m_uOpq, 1.0f);
             const bool scan = (m_emu->m_glFilter == 2 && m_uScan >= 0 && m_uMask >= 0);
             if (scan) updateMask(r.height(), img->height(), m_emu->m_glScanLvl);
             if (m_uScan >= 0) glUniform1f(m_uScan, scan ? 1.0f : 0.0f);
-            quad(r);
+            const GLuint fx = (m_emu->m_glFilter == 3) ? m_fx[0] : (m_emu->m_glFilter == 4) ? m_fx[1] : 0;
+            if (fx) {
+                const int w = img->width(), h = img->height();
+                const int lines = (m_emu->m_glFilter == 4 && h > 300) ? h / 2 : h;
+                glUseProgram(fx);
+                glUniform1i(glGetUniformLocation(fx, "u_tex"), 0);
+                glUniform1f(glGetUniformLocation(fx, "u_swap"), rgb16 ? 0.0f : 1.0f);
+                glUniform2f(glGetUniformLocation(fx, "u_size"), (float)w, (float)lines);
+                glUniform2f(glGetUniformLocation(fx, "u_scale"), qMax(1.0f, (float)r.width() / w), qMax(1.0f, (float)r.height() / h));
+                quad(r);
+                glUseProgram(m_prog);                        // lapisan tombol/menu tetap pakai shader biasa
+            } else {
+                quad(r);
+            }
             if (m_uScan >= 0) glUniform1f(m_uScan, 0.0f);
             if (rgb16 && g_gl565 && !g_gl565ok && m_n >= 2 && m_n <= 90 && npsxSample(*img) != 0) {
                 // verifikasi: sumber tidak hitam, tapi apakah hasil gambar GPU juga tidak hitam?
@@ -509,6 +551,7 @@ private:
     EGLDisplay m_dpy; EGLSurface m_surf; EGLContext m_ctx; EGLConfig m_cfg; int m_sw, m_sh; bool m_glInit, m_bound, m_bindFailed; int m_swaps, m_rebuilds, m_good, m_okSwaps; bool m_retry, m_shared, m_down, m_rebuildSent;
 #endif
 #ifdef NPSX_GLRAW
+    GLuint m_fx[2];
     GLuint m_prog, m_texV, m_texU, m_texM; GLint m_uTex, m_uSwap, m_uOpq, m_uScan, m_uMask; bool m_ok, m_failSent;
     int m_maskH, m_maskSrc, m_maskLvl, m_vs;   // tekstur mask scanline (1 x tinggi layar), vsync yang sedang berlaku
     int m_vw, m_vh, m_vfmt, m_uw, m_uh, m_ufmt; quint32 m_sig; int m_n; QImage m_ov;
@@ -666,7 +709,7 @@ EmuWidget::EmuWidget(QWidget* p) : QWidget(p), m_next(0), m_showPad(true), m_pad
     m_bootlogo(true), m_stretch(true), m_skip(0), m_autoSkip(true), m_noBlend(true), m_simpleSnd(false), m_slot(1), m_view(0), m_vol(50), m_filter(0), m_fimgFc(0), m_fimgEff(-1), m_padSize(1), m_padOpIdx(1), m_analog(0),
     m_editing(false), m_dragGrp(-1), m_lastFc(0), m_navKey(0) {
     m_fpsRun = m_fpsDraw = 0; m_fpsT = 0;
-    m_keyMask = 0; m_touchMask = 0; m_showLog = false;
+    m_keyMask = 0; m_touchMask = 0; m_showLog = false; m_logMode = 0;
     m_gpu = false; m_glBilinear = true; m_glFilter = 0; m_glScanLvl = 3; m_fpsLock = 0; m_dither = 0; m_deint = 0; m_aspect = 0; m_intScale = false; m_cdTurbo = false; m_nextDraw = 0.0; m_vsync = false; m_gpuGuard = false; m_gl = 0; m_glRebuilds = 0;
     m_macroFn[0] = RETRO_DEVICE_ID_JOYPAD_A; m_macroFn[1] = -1;
     m_macroOn[0] = m_macroOn[1] = m_macroHeld[0] = m_macroHeld[1] = false;
@@ -688,10 +731,13 @@ void EmuWidget::loadSettings() {
     m_light    = s.value("light", true).toBool();      // pencahayaan: wajib ON agar warna rumput benar
     m_blend    = s.value("blend", false).toBool();
     m_showFps  = s.value("showfps", false).toBool();
-    m_showLog  = s.value("showlog", false).toBool();
-    {   // Filter GPU OpenGL ES: 0 Bilinear, 1 Nearest-neighbor, 2 Scanlines (pengaturan lama "glfilter": true=Bilinear, false=None=Nearest)
+    m_logMode  = s.value("logmode", s.value("showlog", false).toBool() ? 1 : 0).toInt();   // 0 ON, 1 ON + Tampilkan, 2 OFF
+    if (m_logMode < 0 || m_logMode > 2) m_logMode = 0;
+    m_showLog  = (m_logMode == 1);
+    npsx_log_enable(m_logMode != 2);
+    {   // Filter GPU OpenGL ES: 0 Bilinear, 1 Nearest, 2 Scanlines, 3 Sharp Bilinear, 4 CRT (pengaturan lama "glfilter": true=Bilinear, false=None=Nearest)
         int gf = s.value("glfilter2", -1).toInt();
-        if (gf < 0 || gf > 2) gf = s.value("glfilter", true).toBool() ? 0 : 1;
+        if (gf < 0 || gf > 4) gf = s.value("glfilter", true).toBool() ? 0 : 1;
         m_glFilter = gf; m_glBilinear = (gf == 0);
         m_vsync = s.value("vsync", false).toBool();
         m_glScanLvl = s.value("scanlvl", 3).toInt(); if (m_glScanLvl < 1 || m_glScanLvl > 5) m_glScanLvl = 3;
@@ -764,7 +810,7 @@ void EmuWidget::loadSettings() {
 
 void EmuWidget::saveSettings() {
     QSettings s("NRetro", "NPSX");
-    s.setValue("light", m_light); s.setValue("blend", m_blend); s.setValue("fastgpu", m_fastGpu); s.setValue("showfps", m_showFps); s.setValue("showlog", m_showLog); s.setValue("glfilter", m_glBilinear); s.setValue("glfilter2", m_glFilter); s.setValue("vsync", m_vsync); s.setValue("scanlvl", m_glScanLvl); s.setValue("fpslock", m_fpsLock);
+    s.setValue("light", m_light); s.setValue("blend", m_blend); s.setValue("fastgpu", m_fastGpu); s.setValue("showfps", m_showFps); s.setValue("logmode", m_logMode); s.setValue("glfilter", m_glBilinear); s.setValue("glfilter2", m_glFilter); s.setValue("vsync", m_vsync); s.setValue("scanlvl", m_glScanLvl); s.setValue("fpslock", m_fpsLock);
     s.setValue("dither", m_dither); s.setValue("deint", m_deint);
     s.setValue("aspect", m_aspect); s.setValue("intscale", m_intScale); s.setValue("cdturbo", m_cdTurbo);
     s.setValue("bootlogo", m_bootlogo); s.setValue("tstretch", m_stretch); s.setValue("askip", m_autoSkip); s.setValue("skip2", m_skip); s.setValue("noblend3", m_noBlend); s.setValue("ssimple", m_simpleSnd); s.setValue("cpuclk", Core::get().cpuClock()); s.setValue("drc2", Core::get().dynarec());
@@ -1309,7 +1355,7 @@ QString EmuWidget::itemText(int id) const {
                              (QFile::exists(Core::get().statePath(m_slot)) ? "" : " - kosong");
     case MI_SLOT:     return QString("Slot state: ") + QString::number(m_slot);
     case MI_CPU:      return "CPU  >";
-    case MI_GLF:      return QString("Filter GPU OpenGL ES: ") + (m_glFilter == 0 ? "Bilinear" : m_glFilter == 1 ? "Nearest-neighbor" : "Scanlines");
+    case MI_GLF:      return QString("Filter GPU OpenGL ES: ") + (m_glFilter == 0 ? "Bilinear" : m_glFilter == 1 ? "Nearest-neighbor" : m_glFilter == 2 ? "Scanlines" : m_glFilter == 3 ? "Sharp Bilinear" : "CRT ringan");
     case MI_FPSLOCK:  return QString("Kunci FPS: ") + (m_fpsLock > 0 ? QString::number(m_fpsLock) + " FPS" : QString("OFF"));
     case MI_DITHER:   return QString("Dithering: ") + (m_dither ? "PS1 Asli (Unscaled)" : "True Color");
     case MI_DEINT:    return QString("Deinterlacing Mode: ") + (m_deint == 0 ? "Progressive (Optimal)" : m_deint == 1 ? "Blend (Blur)" : m_deint == 2 ? "Bob" : "Disabled (Flickering)");
@@ -1320,7 +1366,7 @@ QString EmuWidget::itemText(int id) const {
     case MI_SCANLVL:  return QString("Level Scanlines: ") + QString::number(m_glScanLvl) + "/5";
     case MI_VSYNC:    return QString("Vsync: ") + (m_vsync ? "ON" : "OFF");
     case MI_NOBLEND:  return QString("Gambar 16-bit tanpa blending: ") + (m_noBlend ? "ON" : "OFF");
-    case MI_LOG:      return QString("Tampilkan log: ") + (m_showLog ? "ON" : "OFF");
+    case MI_LOG:      return QString("Log: ") + (m_logMode == 0 ? "ON" : m_logMode == 1 ? "ON + Tampilkan" : "OFF");
     case MI_SINTERP:  return QString("Interpolasi suara simple: ") + (m_simpleSnd ? "ON" : "OFF");
     case MI_VIDEO:    return "Video  >";
     case MI_AUDIO:    return "Audio  >";
@@ -1447,7 +1493,7 @@ void EmuWidget::activate(int id) {
     case MI_VSYNC:    m_vsync = !m_vsync; break;
     case MI_NOBLEND:  m_noBlend = !m_noBlend; break;
     case MI_SINTERP:  m_simpleSnd = !m_simpleSnd; break;
-    case MI_LOG:      m_showLog = !m_showLog; break;
+    case MI_LOG:      m_logMode = (m_logMode + 1) % 3; m_showLog = (m_logMode == 1); npsx_log_enable(m_logMode != 2); break;
     case MI_VIDEO:    goPage(1, 0); return;
     case MI_AUDIO:    goPage(2, 0); return;
     case MI_CONTROLS: goPage(3, 0); return;
@@ -2206,7 +2252,7 @@ bool EmuWidget::itemDim(int id) const {
 }
 
 void EmuWidget::stepGlFilter(int dir) {
-    m_glFilter = (m_glFilter + (dir < 0 ? 2 : 1)) % 3;   // Bilinear -> Nearest-neighbor -> Scanlines
+    m_glFilter = (m_glFilter + (dir < 0 ? 4 : 1)) % 5;   // Bilinear, Nearest, Scanlines, Sharp Bilinear, CRT
     m_glBilinear = (m_glFilter == 0);
 }
 
