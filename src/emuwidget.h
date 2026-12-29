@@ -66,7 +66,7 @@ private:
     bool m_stickHeld[2]; QPoint m_stickPt[2];
     void updateSticks(QList<QPoint>& pts);
     void paintSticks(QPainter& p);
-    bool m_swapOn, m_stickMode, m_swapHeld, m_uiLayer;   // tombol beralih D-pad <-> analog kiri; m_uiLayer: lapisan GL yang di-cache
+    int m_swapMode; bool m_stickMode, m_swapHeld, m_uiLayer;   // tombol beralih D-pad <-> analog kiri; m_uiLayer: lapisan GL yang di-cache
     QPixmap m_pmKnob[2];
     QRect knobRect(int i) const;
     void dynSprites(QList<QPair<QPixmap, QPoint> >& out) const;   // yang berubah saat disentuh (digambar GPU terpisah)

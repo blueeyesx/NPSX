@@ -678,7 +678,7 @@ EmuWidget::EmuWidget(QWidget* p) : QWidget(p), m_next(0), m_showPad(true), m_men
     connect(&m_t, SIGNAL(timeout()), SLOT(frame()));
     connect(&m_navT, SIGNAL(timeout()), SLOT(navTick()));
     m_stickHeld[0] = m_stickHeld[1] = false;
-    m_swapOn = m_stickMode = m_swapHeld = m_uiLayer = false;
+    m_stickMode = m_swapHeld = m_uiLayer = false; m_swapMode = 0;
     loadSettings();
     loadKeys();
 }
@@ -726,7 +726,9 @@ void EmuWidget::loadSettings() {
     }
     m_padSize  = s.value("psz", 1).toInt();
     m_padOpIdx = s.value("pop", 1).toInt();
-    m_swapOn = s.value("swapbtn", false).toBool(); if (!m_swapOn) m_stickMode = false;
+    m_swapMode = s.value("dpadanalog", s.value("swapbtn", false).toBool() ? 2 : 0).toInt();   // 0 OFF, 1 ON, 2 ON + Tombol
+    if (m_swapMode < 0 || m_swapMode > 2) m_swapMode = 0;
+    if (m_swapMode != 2) m_stickMode = (m_swapMode == 1);
     m_analog = s.value("analog", 0).toInt(); if (m_analog < 0 || m_analog > 3) m_analog = 0;
     int clk    = s.value("cpuclk", 50).toInt();
     for (int g = 0; g < G_COUNT; ++g)
@@ -766,7 +768,7 @@ void EmuWidget::saveSettings() {
     s.setValue("bootlogo", m_bootlogo); s.setValue("tstretch", m_stretch); s.setValue("askip", m_autoSkip); s.setValue("skip2", m_skip); s.setValue("noblend3", m_noBlend); s.setValue("ssimple", m_simpleSnd); s.setValue("cpuclk", Core::get().cpuClock()); s.setValue("drc2", Core::get().dynarec());
     s.setValue("pad", m_showPad); s.setValue("slot", m_slot); s.setValue("view3", m_view);
     s.setValue("mfn0", m_macroFn[0]); s.setValue("mfn1", m_macroFn[1]);
-    s.setValue("vol2", m_vol); s.setValue("filter2", m_filter); s.setValue("psz", m_padSize); s.setValue("pop", m_padOpIdx); s.setValue("analog", m_analog); s.setValue("swapbtn", m_swapOn);
+    s.setValue("vol2", m_vol); s.setValue("filter2", m_filter); s.setValue("psz", m_padSize); s.setValue("pop", m_padOpIdx); s.setValue("analog", m_analog); s.setValue("dpadanalog", m_swapMode);
     for (int g = 0; g < G_COUNT; ++g) {
         s.setValue("off/" + QString::number(g) + "x", m_off[g].x());
         s.setValue("off/" + QString::number(g) + "y", m_off[g].y());
@@ -779,8 +781,8 @@ void EmuWidget::applySettings() {
     syncGl();                                       // mode OpenGL ES gagal dibuat -> kembali ke mode CPU
     const bool gpu = (m_view == 5) && m_gl != 0;
     c.setVolume(m_vol);
-    c.setAnalogPad(m_analog != 0 || m_swapOn);
-    if (m_analog || m_swapOn) c.setVar("pcsx_rearmed_analog_combo", "l1+r1+select");   // nyalakan/matikan mode analog di DualShock
+    c.setAnalogPad(m_analog != 0 || (m_swapMode != 0));
+    if (m_analog || (m_swapMode != 0)) c.setVar("pcsx_rearmed_analog_combo", "l1+r1+select");   // nyalakan/matikan mode analog di DualShock
     npsx_audio_set_stretch(m_stretch ? 1 : 0);
     c.setCpuClock(c.cpuClock());
     c.setRgb16(m_view <= 1 || m_view == 3 || m_view == 5);   // OpenGL ES: 16-bit murni (RGB565 langsung jadi tekstur)
@@ -998,8 +1000,8 @@ QRect EmuWidget::padBtnRect() const {           // tengah bawah, di antara SELEC
 QRect EmuWidget::groupRect(int g) const {
     if (g == G_MENU) return menuBtnRect();
     if (g == G_PAD)  return padBtnRect();
-    if (g == G_DPAD) return (m_swapOn && m_stickMode) ? m_stickRect[0] : m_dpadRect;
-    if (g == G_LSTICK) return (m_swapOn && m_stickMode) ? QRect() : m_stickRect[0];
+    if (g == G_DPAD) return ((m_swapMode != 0) && m_stickMode) ? m_stickRect[0] : m_dpadRect;
+    if (g == G_LSTICK) return ((m_swapMode != 0) && m_stickMode) ? QRect() : m_stickRect[0];
     if (g == G_RSTICK) return m_stickRect[1];
     QRect r;
     foreach (const Btn& b, m_btns) if (b.grp == g) r = r.isNull() ? b.r : r.united(b.r);
@@ -1015,7 +1017,7 @@ void EmuWidget::layoutButtons() {
     int dx = pad + s * 3 / 2, dy = H - pad - s * 3 / 2;   // D-pad kiri bawah
     Btn b;
     #define ADD(x,y,w,h,i,l,g,k,sy) b.r=QRect(x,y,w,h).translated(m_off[g]); b.id=i; b.label=l; b.grp=g; b.kind=k; b.sym=sy; m_btns<<b;
-    const bool stickHere = m_swapOn && m_stickMode;      // D-pad diganti analog kiri
+    const bool stickHere = (m_swapMode != 0) && m_stickMode;      // D-pad diganti analog kiri
     if (!stickHere) {
     ADD(dx - s*3/2, dy - s/2,   s, s, RETRO_DEVICE_ID_JOYPAD_LEFT,  "", G_DPAD, K_DPAD, 0)
     ADD(dx + s/2,   dy - s/2,   s, s, RETRO_DEVICE_ID_JOYPAD_RIGHT, "", G_DPAD, K_DPAD, 1)
@@ -1026,7 +1028,7 @@ void EmuWidget::layoutButtons() {
 
     {   // analog: di dalam D-pad / tombol aksi, agak ke tengah
         const int d = s * 9 / 5, cx = dx + s * 3 / 2 + d / 2 - 6, cy = dy - s * 7 / 8;
-        m_stickRect[0] = ((m_analog & 2) && !m_swapOn) ? QRect(cx - d / 2, cy - d / 2, d, d).translated(m_off[G_LSTICK]) : QRect();
+        m_stickRect[0] = ((m_analog & 2) && !(m_swapMode != 0)) ? QRect(cx - d / 2, cy - d / 2, d, d).translated(m_off[G_LSTICK]) : QRect();
         m_stickRect[1] = (m_analog & 1) ? QRect(W - cx - d / 2, cy - d / 2, d, d).translated(m_off[G_RSTICK]) : QRect();
     }
 
@@ -1034,7 +1036,7 @@ void EmuWidget::layoutButtons() {
         const int d = s * 12 / 5;
         m_stickRect[0] = QRect(dx - d / 2, dy - d / 2, d, d).translated(m_off[G_DPAD]);
     }
-    if (m_swapOn) {                                       // kiri atas, di bawah FPS, sejajar tombol MENU, di atas L1
+    if (m_swapMode == 2) {                                // kiri atas, di bawah FPS, sejajar tombol MENU, di atas L1
         const int hs = H / 8;
         ADD(8, 40, hs * 3 / 2, hs * 2 / 3 + 6, 102, m_stickMode ? "D-PAD" : "ANALOG", G_SWAP, K_SYS, 0)
     }
@@ -1342,7 +1344,7 @@ QString EmuWidget::itemText(int id) const {
     case MI_VOLP:     return QString("Tingkat suara: ") + (m_vol == 0 ? "Mati" : m_vol == 10 ? "Kecil" : m_vol == 25 ? "Sedang" : m_vol == 50 ? "Tinggi" : "Manual");
     case MI_KEYS:     return "Atur tombol fisik  >";
     case MI_PADMENU:  return "Atur tombol layar  >";
-    case MI_SWAP:     return QString("Beralih dpad ke analog kiri: ") + (m_swapOn ? "ON" : "OFF");
+    case MI_SWAP:     return QString("Dpad jadi analog kiri: ") + (m_swapMode == 0 ? "OFF" : m_swapMode == 1 ? "ON" : "ON + Tombol");
     case MI_ANALOG: {
         static const char* an[4] = { "None", "Kanan saja", "Kiri saja", "Kanan & Kiri" };
         return QString("Tombol analog: ") + an[m_analog]; }
@@ -1457,7 +1459,7 @@ void EmuWidget::activate(int id) {
         resetOffsets(); saveSettings();
         m_msg = "Posisi tombol layar direset";
         refresh(); return;
-    case MI_SWAP:     m_swapOn = !m_swapOn; m_stickMode = false; releaseAll(); layoutButtons(); buildPadPixmaps(); break;
+    case MI_SWAP:     m_swapMode = (m_swapMode + 1) % 3; m_stickMode = (m_swapMode == 1); releaseAll(); layoutButtons(); buildPadPixmaps(); break;
     case MI_ANALOG:   m_analog = (m_analog + 1) % 4; releaseAll(); layoutButtons(); buildPadPixmaps(); break;
     case MI_PADON:    m_showPad = !m_showPad; if (!m_showPad) { m_macroOn[0] = m_macroOn[1] = false; releaseAll(); } break;
     case MI_MACRO1:   stepMacro(0, 1); layoutButtons(); buildPadPixmaps(); break;
@@ -1791,7 +1793,7 @@ quint32 EmuWidget::uiSig() {
     h = h * 31 + (m_showPad ? 1 : 0) + (m_showFps ? 2 : 0);
     h = h * 31 + (quint32)qHash(m_fpsText);
     h = h * 31 + (quint32)(m_analog * 4 + m_padOpIdx);
-    h = h * 31 + (m_stickMode ? 1 : 0) + (m_swapOn ? 2 : 0);
+    h = h * 31 + (m_stickMode ? 1 : 0) + (m_swapMode * 2);
     h = h * 31 + (quint32)(m_pmPad.cacheKey() & 0xffff) + (quint32)(m_pmMenu.cacheKey() & 0xffff) + (quint32)(m_dpadBase.cacheKey() & 0xffff);
     h = h * 31 + (quint32)m_pmIdle.size();
     return h;
@@ -2256,7 +2258,7 @@ void EmuWidget::navStep(int k) {
             Core::get().setCpuClock(stepCpuClock(Core::get().cpuClock(), k == Qt::Key_Right ? 1 : -1));
             applySettings(); saveSettings();
         } else if (id == MI_SWAP) {
-            m_swapOn = !m_swapOn; m_stickMode = false;
+            m_swapMode = (m_swapMode + (k == Qt::Key_Right ? 1 : 2)) % 3; m_stickMode = (m_swapMode == 1);
             releaseAll(); layoutButtons(); buildPadPixmaps(); applySettings(); saveSettings();
         } else if (id == MI_ANALOG) {
             m_analog = (m_analog + (k == Qt::Key_Right ? 1 : 3)) % 4;
