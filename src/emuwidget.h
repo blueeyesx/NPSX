@@ -45,7 +45,7 @@ private:
     QTimer m_t; QTime m_clock; qint64 m_next;
     QTime m_hit;
     int m_fpsRun, m_fpsDraw; qint64 m_fpsT; QString m_fpsText;   // penghitung FPS
-    bool m_showPad, m_menuOpen, m_touchSeen;
+    bool m_showPad, m_menuOpen, m_touchSeen; int m_padMode;
     int m_sel;                      // indeks item terpilih pada m_items
     int m_page;                     // 0 menu utama, 1 pengaturan, 2 tombol fisik, 3 tombol layar
     int m_waitAct;                  // >=0: menunggu penekanan tombol fisik untuk aksi ini

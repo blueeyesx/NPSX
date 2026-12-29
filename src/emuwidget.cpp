@@ -661,7 +661,7 @@ static int stepVol(int v, int dir) {
     return qBound(0, v, 400);
 }
 
-EmuWidget::EmuWidget(QWidget* p) : QWidget(p), m_next(0), m_showPad(true), m_menuOpen(false),
+EmuWidget::EmuWidget(QWidget* p) : QWidget(p), m_next(0), m_showPad(true), m_padMode(0), m_menuOpen(false),
     m_touchSeen(false), m_sel(0), m_page(0), m_waitAct(-1), m_light(true), m_blend(false), m_fastGpu(true), m_showFps(false),
     m_bootlogo(true), m_stretch(true), m_skip(0), m_autoSkip(true), m_noBlend(true), m_simpleSnd(false), m_slot(1), m_view(0), m_vol(50), m_filter(0), m_fimgFc(0), m_fimgEff(-1), m_padSize(1), m_padOpIdx(1), m_analog(0),
     m_editing(false), m_dragGrp(-1), m_lastFc(0), m_navKey(0) {
@@ -710,7 +710,9 @@ void EmuWidget::loadSettings() {
     m_noBlend  = s.value("noblend3", true).toBool();
     m_simpleSnd = s.value("ssimple", false).toBool();
     m_skip     = s.value("skip2", oldSkip > 0 ? oldSkip - 1 : 0).toInt();   // 0=Mati, 1..3
-    m_showPad  = s.value("pad", true).toBool();
+    m_padMode = s.value("padmode", s.value("pad", true).toBool() ? 0 : 1).toInt();   // 0 ON, 1 ON + Sembunyikan, 2 OFF
+    if (m_padMode < 0 || m_padMode > 2) m_padMode = 0;
+    m_showPad  = (m_padMode == 0);
     m_slot     = s.value("slot", 1).toInt();
     const int oldView = s.value("view", 0).toInt();        // format lama: 2 = 1:1 (32-bit)
     const int v2 = s.value("view2", oldView == 2 ? 3 : oldView).toInt();   // 0,1,2,3 tanpa Native
@@ -766,7 +768,7 @@ void EmuWidget::saveSettings() {
     s.setValue("dither", m_dither); s.setValue("deint", m_deint);
     s.setValue("aspect", m_aspect); s.setValue("intscale", m_intScale); s.setValue("cdturbo", m_cdTurbo);
     s.setValue("bootlogo", m_bootlogo); s.setValue("tstretch", m_stretch); s.setValue("askip", m_autoSkip); s.setValue("skip2", m_skip); s.setValue("noblend3", m_noBlend); s.setValue("ssimple", m_simpleSnd); s.setValue("cpuclk", Core::get().cpuClock()); s.setValue("drc2", Core::get().dynarec());
-    s.setValue("pad", m_showPad); s.setValue("slot", m_slot); s.setValue("view3", m_view);
+    s.setValue("padmode", m_padMode); s.setValue("slot", m_slot); s.setValue("view3", m_view);
     s.setValue("mfn0", m_macroFn[0]); s.setValue("mfn1", m_macroFn[1]);
     s.setValue("vol2", m_vol); s.setValue("filter2", m_filter); s.setValue("psz", m_padSize); s.setValue("pop", m_padOpIdx); s.setValue("analog", m_analog); s.setValue("dpadanalog", m_swapMode);
     for (int g = 0; g < G_COUNT; ++g) {
@@ -1348,7 +1350,7 @@ QString EmuWidget::itemText(int id) const {
     case MI_ANALOG: {
         static const char* an[4] = { "None", "Kanan saja", "Kiri saja", "Kanan & Kiri" };
         return QString("Tombol analog: ") + an[m_analog]; }
-    case MI_PADON:    return QString("Tombol layar: ") + (m_showPad ? "ON" : "OFF");
+    case MI_PADON:    return QString("Tombol layar: ") + (m_padMode == 0 ? "ON" : m_padMode == 1 ? "ON + Sembunyikan" : "OFF");
     case MI_PADSIZE: {
         const char* n[3] = { "Kecil", "Sedang", "Besar" };
         return QString("Ukuran tombol: ") + n[m_padSize]; }
@@ -1401,8 +1403,10 @@ void EmuWidget::backPage() {
 }
 
 void EmuWidget::togglePad() {
-    m_showPad = !m_showPad;
-    if (!m_showPad) releaseAll();
+    if (m_padMode == 2) return;                     // OFF hanya bisa diubah dari menu
+    m_padMode = (m_padMode == 0) ? 1 : 0;           // tombol PAD: tampilkan / sembunyikan
+    m_showPad = (m_padMode == 0);
+    if (!m_showPad) { m_macroOn[0] = m_macroOn[1] = false; releaseAll(); }
     saveSettings();
     refresh();
 }
@@ -1461,7 +1465,7 @@ void EmuWidget::activate(int id) {
         refresh(); return;
     case MI_SWAP:     m_swapMode = (m_swapMode + 1) % 3; m_stickMode = (m_swapMode == 1); releaseAll(); layoutButtons(); buildPadPixmaps(); break;
     case MI_ANALOG:   m_analog = (m_analog + 1) % 4; releaseAll(); layoutButtons(); buildPadPixmaps(); break;
-    case MI_PADON:    m_showPad = !m_showPad; if (!m_showPad) { m_macroOn[0] = m_macroOn[1] = false; releaseAll(); } break;
+    case MI_PADON:    m_padMode = (m_padMode + 1) % 3; m_showPad = (m_padMode == 0); if (!m_showPad) { m_macroOn[0] = m_macroOn[1] = false; releaseAll(); } break;
     case MI_MACRO1:   stepMacro(0, 1); layoutButtons(); buildPadPixmaps(); break;
     case MI_MACRO2:   stepMacro(1, 1); layoutButtons(); buildPadPixmaps(); break;
     case MI_PADSIZE:  m_padSize = (m_padSize + 1) % 3; layoutButtons(); buildPadPixmaps(); break;
@@ -1509,6 +1513,7 @@ void EmuWidget::menuTap(const QPoint& pos) {
 }
 
 bool EmuWidget::hitUtility(const QPoint& pos) {
+    if (m_padMode == 2) return false;               // OFF: sentuhan di layar game diabaikan
     bool inMenu = menuBtnRect().adjusted(-8, -8, 8, 8).contains(pos);
     bool inPad  = padBtnRect().adjusted(-4, -4, 4, 4).contains(pos);
     if (!inMenu && !inPad) return false;
@@ -1790,7 +1795,7 @@ quint32 EmuWidget::uiSig() {
         h = h * 31 + (down ? 1 : 0);
     }
     h = h * 31 + (m_macroOn[0] ? 1 : 0) + (m_macroOn[1] ? 2 : 0);
-    h = h * 31 + (m_showPad ? 1 : 0) + (m_showFps ? 2 : 0);
+    h = h * 31 + (m_showPad ? 1 : 0) + (m_showFps ? 2 : 0) + m_padMode * 4;
     h = h * 31 + (quint32)qHash(m_fpsText);
     h = h * 31 + (quint32)(m_analog * 4 + m_padOpIdx);
     h = h * 31 + (m_stickMode ? 1 : 0) + (m_swapMode * 2);
@@ -1813,8 +1818,8 @@ void EmuWidget::paintUi(QPainter& p) {
 
     if (m_showPad || m_editing) paintSticks(p);
 
-    if (!m_pmPad.isNull())  p.drawPixmap(padBtnRect().topLeft(),  m_pmPad);
-    if (!m_pmMenu.isNull()) p.drawPixmap(menuBtnRect().topLeft(), m_pmMenu);
+    if ((m_padMode != 2 || m_editing) && !m_pmPad.isNull())  p.drawPixmap(padBtnRect().topLeft(),  m_pmPad);
+    if ((m_padMode != 2 || m_editing) && !m_pmMenu.isNull()) p.drawPixmap(menuBtnRect().topLeft(), m_pmMenu);
 
     if (m_showFps && !m_fpsText.isEmpty()) {
         if (m_pmFps.isNull()) {
