@@ -345,7 +345,10 @@ void Core::setAnalogPad(bool on) {
     if (m_running) retro_set_controller_port_device(0, on ? NPSX_DUALSHOCK : RETRO_DEVICE_JOYPAD);
 }
 int16_t Core::inputCb(unsigned port, unsigned dev, unsigned index, unsigned id) {
-    if (port == 0 && dev == RETRO_DEVICE_ANALOG && index < 2 && id < 2) return (int16_t)get().m_axis[index][id];
+    if (port == 0 && dev == RETRO_DEVICE_ANALOG && index < 2 && id < 2) {
+        if (index == 0 && get().m_key[id]) return (int16_t)get().m_key[id];   // arah fisik didahulukan
+        return (int16_t)get().m_axis[index][id];
+    }
     if (port != 0 || dev != RETRO_DEVICE_JOYPAD || id > 15) return 0;
     return get().m_pad[id];
 }

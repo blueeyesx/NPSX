@@ -956,6 +956,16 @@ void EmuWidget::pushButtons() {
     quint32 m = m_keyMask | m_touchMask | macroMask();
     { static quint32 last = 0xffffffffu; static int n = 0;   // diagnosis tombol "nyangkut": catat perubahan status tombol yang dikirim ke core
       if (m != last && n < 30) { ++n; last = m; npsx_log("PAD mask=0x%x (fisik=0x%x sentuh=0x%x)", (unsigned)m, (unsigned)m_keyMask, (unsigned)m_touchMask); } }
+    // D-pad sedang jadi analog kiri: tombol fisik mengirim stik DAN D-pad, supaya jalan di mode analog maupun digital.
+    int sx = 0, sy = 0;
+    if (m_swapMode != 0 && m_stickMode) {
+        const quint32 dirs = (1u << RETRO_DEVICE_ID_JOYPAD_UP) | (1u << RETRO_DEVICE_ID_JOYPAD_DOWN) |
+                             (1u << RETRO_DEVICE_ID_JOYPAD_LEFT) | (1u << RETRO_DEVICE_ID_JOYPAD_RIGHT);
+        const quint32 k = m_keyMask & dirs;
+        sx = ((k >> RETRO_DEVICE_ID_JOYPAD_RIGHT) & 1 ? 32767 : 0) - ((k >> RETRO_DEVICE_ID_JOYPAD_LEFT) & 1 ? 32767 : 0);
+        sy = ((k >> RETRO_DEVICE_ID_JOYPAD_DOWN) & 1 ? 32767 : 0) - ((k >> RETRO_DEVICE_ID_JOYPAD_UP) & 1 ? 32767 : 0);
+    }
+    Core::get().setKeyStick(sx, sy);
     for (unsigned id = 0; id < 16; ++id) Core::get().setButton(id, (m >> id) & 1);
 }
 
