@@ -53,3 +53,12 @@ Belum pernah dijalankan: instalasi senyap Qt SDK (`.github/ci/qtsdk-install.qs`)
 - Pengaman: sebelum permukaan GPU dibuat, tanda `gpuguard` ditulis; dihapus setelah gambar pertama berhasil. Jika aplikasi crash, peluncuran berikutnya otomatis kembali ke mode tampilan CPU ("crash terdeteksi"). Bila OpenGL gagal dibuat, mode juga kembali ke CPU.
 - `npsx.log` mencatat jenis paint engine (OpenGL ES 2.0 atau 1.x).
 - Belum diuji di perangkat. Paling berisiko: sentuhan/multitouch dan tombol fisik saat mode OpenGL ES (permukaan GPU adalah jendela native di atas EmuWidget). Bila build gagal karena QtOpenGL tidak ada di SDK, hapus `QT += opengl` dan `DEFINES += NPSX_GL` di NPSX.pro.
+
+
+## Lisensi
+
+NPSX dan kode frontend/UI yang hak ciptanya dimiliki oleh proyek ini didistribusikan di bawah GNU General Public License versi 3.0 saja (GPL-3.0-only). Lihat berkas [LICENSE](LICENSE).
+
+Komponen pihak ketiga, termasuk PCSX-ReARMed dan dependensinya, tetap tunduk pada lisensi dan pemberitahuan hak cipta masing-masing. Lisensi GPL-3.0 pada NPSX tidak menggantikan atau menghapus lisensi komponen pihak ketiga.
+
+Versi terdahulu yang pernah diterbitkan di bawah MIT tetap memiliki izin MIT yang telah diberikan kepada penerimanya; perubahan lisensi ini berlaku untuk distribusi versi proyek mulai dari perubahan ini dan seterusnya.
