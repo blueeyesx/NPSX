@@ -20,6 +20,7 @@
 #include <QGLFormat>
 #include <QPaintEngine>
 #include <QTimer>
+#include "prof.h"
 #include <QVector>
 #ifdef QT_OPENGL_ES_2
 #include <GLES2/gl2.h>
@@ -222,9 +223,10 @@ protected:
         if (!ensureEgl()) { if (m_retry) m_retry = false; else fail(); return; }
         { const int want = m_emu->m_vsync ? 1 : 0;   // Vsync ON/OFF dari menu CPU (OFF = tidak menunggu layar, bisa tearing)
           if (m_vs != want) { eglSwapInterval(m_dpy, want); m_vs = want; npsx_log("EGL: eglSwapInterval(%d) err=0x%x", want, (unsigned)eglGetError()); } }   // sedang membangun ulang: tunggu repaint berikutnya
-        paintGL();
+        { ProfScope prof(PROF_DRAW); paintGL(); }
         if (m_ok) {
-            const EGLBoolean sw = eglSwapBuffers(m_dpy, m_surf);
+            EGLBoolean sw;
+            { ProfScope prof(PROF_SWAP); sw = eglSwapBuffers(m_dpy, m_surf); }
             const EGLint se = sw ? EGL_SUCCESS : eglGetError();
             if (m_swaps < 3 || !sw) npsx_log("EGL: swap #%d %s err=0x%x", m_swaps + 1, sw ? "ok" : "GAGAL", (unsigned)se);
             ++m_swaps;
@@ -1687,6 +1689,10 @@ QRect EmuWidget::targetRect(const QImage& f) const {
 static bool g_glLog = false;   // catat tahap gambar GPU pada 3 gambar pertama (diagnosis crash)
 
 void EmuWidget::paintEvent(QPaintEvent*) {
+#ifdef NPSX_GL
+    if (m_gl && m_gl->isVisible()) { QPainter p(this); paintScene(p, false); return; }   // tertutup permukaan GL: jangan dihitung
+#endif
+    ProfScope prof(PROF_DRAW);
     QPainter p(this);
     paintScene(p, false);
 }
@@ -1740,6 +1746,7 @@ void EmuWidget::refresh() {
 
 void EmuWidget::glPaint(QPaintDevice* dev) {
 #ifdef NPSX_GL
+    ProfScope prof(PROF_DRAW);
     QPainter p(dev);
     static bool logged = false;
     if (!logged && p.paintEngine()) {

@@ -1,4 +1,5 @@
 #include "core.h"
+#include "prof.h"
 #include <QFile>
 #include <QDir>
 #include <QFileInfo>
@@ -185,6 +186,7 @@ static void deinterlace565(const uchar* src, size_t pitch, quint16* dst, unsigne
 
 void Core::videoCb(const void* d, unsigned w, unsigned h, size_t pitch) {
     if (!d) return;                                   // frame di-skip oleh core
+    ProfScope prof(PROF_VIDEO);
     Core& c = get();
     if (c.m_halfSkip) { c.m_hsToggle = !c.m_hsToggle; c.setVar("pcsx_rearmed_frameskip_interval", c.m_hsToggle ? "2" : "1"); }
     if (c.m_inBoot) {   // BIOS dianggap selesai saat layar 640 kembali ke resolusi game
@@ -315,6 +317,7 @@ void Core::audioCb(int16_t, int16_t) {}
 static int g_gain = 256;           // 8.8 fixed point
 
 size_t Core::audioBatchCb(const int16_t* d, size_t frames) {
+    ProfScope prof(PROF_AUDIO);
     Core& c = get();
     const int samples = (int)frames * 2;
     if (samples <= 0) return frames;
@@ -328,10 +331,10 @@ size_t Core::audioBatchCb(const int16_t* d, size_t frames) {
     int from = g_gain, to = target;
     if (target < g_gain) from = target;                       // turun seketika
     else to = g_gain + (target - g_gain + 15) / 16;           // naik bertahap
-    for (int i = 0; i < samples; i++) {
-        const int g = from + (to - from) * i / samples;
-        o[i] = (int16_t)((d[i] * g) >> 8);
-    }
+    // ARM1176 tidak punya instruksi bagi: cukup satu pembagian per blok (fixed point 16.16)
+    int g16 = from * 65536;
+    const int step16 = (to - from) * 65536 / samples;
+    for (int i = 0; i < samples; i++, g16 += step16) o[i] = (int16_t)((d[i] * (g16 >> 16)) >> 8);
     g_gain = to;
     npsx_audio_write(o, samples * 2);
     return frames;
@@ -440,7 +443,8 @@ void Core::runFrame() {
         unsigned occ = (unsigned)npsx_audio_fill();
         m_absCb(true, occ, occ < 30);
     }
-    retro_run();
+    npsx_prof_frame();
+    { ProfScope prof(PROF_RUN); retro_run(); }
     static unsigned s_n = 0;                        // catatan audio tiap ~10 detik
     if (++s_n % 600 == 0) {
         int u = 0, x = 0; npsx_audio_stats(&u, &x);
