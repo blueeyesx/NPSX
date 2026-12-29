@@ -61,4 +61,3 @@ NPSX dan kode frontend/UI yang hak ciptanya dimiliki oleh proyek ini didistribus
 
 Komponen pihak ketiga, termasuk PCSX-ReARMed dan dependensinya, tetap tunduk pada lisensi dan pemberitahuan hak cipta masing-masing. Lisensi GPL-3.0 pada NPSX tidak menggantikan atau menghapus lisensi komponen pihak ketiga.
 
-Versi terdahulu yang pernah diterbitkan di bawah MIT tetap memiliki izin MIT yang telah diberikan kepada penerimanya; perubahan lisensi ini berlaku untuk distribusi versi proyek mulai dari perubahan ini dan seterusnya.
