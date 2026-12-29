@@ -87,3 +87,12 @@ Recommended configuration resolution:
 4. If the experimental renderer cannot support a game's rendering behavior, force that category to Native for the session and log the fallback without overwriting the user's saved preference.
 
 No menu identifiers, UI rows, or runtime settings have been added in this stage. This deliberately avoids exposing controls that do not yet affect a correct renderer implementation.
+
+
+## Build integration constraint
+
+The GitHub Actions workflow checks out `vendor/pcsx_rearmed` as a submodule and builds the ARM11 static core from that pinned source. The inspected workflow does not currently apply a renderer patch to the submodule. Its core cache key includes the submodule state and the existing Symbian/Dynarec/SIO patch inputs.
+
+Therefore, renderer instrumentation or rasterizer changes must be introduced through a reproducible patch step in the workflow (or a deliberate submodule revision), and the core cache key must include every new patch file. Editing only the NPSX frontend cannot change polygon/sprite rasterization. This build integration must be in place before a renderer prototype can be considered buildable.
+
+The game path is available in `EmuWidget::start(path)` before `Core::load()`; per-game settings should be resolved at that point, then applied before the core starts. The current code calls `loadSettings()` and `applySettings()` before loading the selected game, so this ordering must be adjusted carefully when adding per-game overrides. Existing global settings and key mappings must remain backward-compatible.
