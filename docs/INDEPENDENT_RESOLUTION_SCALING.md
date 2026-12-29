@@ -71,3 +71,19 @@ A high-resolution polygon target also cannot be introduced safely by changing on
 - Global and per-game settings resolve predictably.
 - Sprite/tile and polygon scaling can be enabled independently only when the renderer can preserve PS1 ordering and VRAM semantics.
 - Unsupported or unstable cases fall back safely to native rendering.
+
+
+## Frontend settings investigation
+
+The existing frontend already uses Qt `QSettings("NRetro", "NPSX")` in `EmuWidget::loadSettings()` and `saveSettings()`. Current settings are global application settings; there is no existing per-game override layer in the inspected frontend code.
+
+The active game path enters through `EmuWidget::start(path)`, while the core derives a state name from the game's complete base filename. A future per-game key must avoid collisions between different discs or games that share a filename. The implementation should therefore use a stable normalized game identity (preferably a content identifier when available, otherwise a normalized full path plus filename) and a dedicated QSettings group, rather than silently reusing global keys.
+
+Recommended configuration resolution:
+
+1. Load global polygon and sprite/tile settings, each defaulting to Native.
+2. Load the current game's optional overrides.
+3. For each category, use the per-game value only when its override flag is set; otherwise inherit the global value.
+4. If the experimental renderer cannot support a game's rendering behavior, force that category to Native for the session and log the fallback without overwriting the user's saved preference.
+
+No menu identifiers, UI rows, or runtime settings have been added in this stage. This deliberately avoids exposing controls that do not yet affect a correct renderer implementation.
