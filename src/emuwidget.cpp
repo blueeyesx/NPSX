@@ -1010,7 +1010,9 @@ void EmuWidget::frame() {              // pacing dengan catch-up agar kompensasi
     qint64 step = (qint64)(1000000.0 / Core::get().fps());
     int caught = 0;
     while (now >= m_next && caught < 2) {
+        Core::get().setWillRepeat(caught == 0 && now >= m_next + step);
         Core::get().runFrame();
+        Core::get().setWillRepeat(false);
         ++m_fpsRun;
         ++caught;
         m_next += step;

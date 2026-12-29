@@ -13,6 +13,7 @@ public:
     bool load(const QString& isoPath, const QString& sysDir, const QString& saveDir);
     void unload();
     void runFrame();                 // satu frame emulasi
+    void setWillRepeat(bool on) { m_willRepeat = on; }   // true: frame berikutnya segera menyusul, gambar ini tidak akan tampil
     void setButton(unsigned id, bool down);
     void setAnalogPad(bool on);                          // true = DualShock, false = pad digital
     void setKeyStick(int x, int y) { m_key[0] = x; m_key[1] = y; }   // tombol fisik sebagai analog kiri
@@ -72,8 +73,9 @@ public:
     static void pollCb();
     static int16_t inputCb(unsigned port, unsigned dev, unsigned idx, unsigned id);
 private:
-    Core() : m_running(false), m_fmt(RETRO_PIXEL_FORMAT_RGB565), m_fps(60.0), m_dirty(false), m_rgb16(true), m_raw(false), m_native(false), m_full32(false), m_bilinear(false), m_boot16(false), m_inBoot(false), m_seenHi(false), m_bootCount(0), m_frames(0), m_absCb(0), m_vol(50), m_cpuClk(50), m_dynarec(false), m_drcGuard(false), m_drcCrashed(false), m_okFrames(0), m_halfSkip(false), m_hsToggle(false), m_lockFps(0), m_lockIv(0), m_lockCore(false), m_deint(0), m_field(0) { for(int i=0;i<16;i++) m_pad[i]=0; m_axis[0][0]=m_axis[0][1]=m_axis[1][0]=m_axis[1][1]=0; m_key[0]=m_key[1]=0; m_analogPad=false; }
+    Core() : m_running(false), m_fmt(RETRO_PIXEL_FORMAT_RGB565), m_fps(60.0), m_dirty(false), m_rgb16(true), m_raw(false), m_native(false), m_full32(false), m_bilinear(false), m_boot16(false), m_inBoot(false), m_seenHi(false), m_bootCount(0), m_frames(0), m_absCb(0), m_vol(50), m_cpuClk(50), m_dynarec(false), m_drcGuard(false), m_drcCrashed(false), m_okFrames(0), m_halfSkip(false), m_hsToggle(false), m_willRepeat(false), m_convSkipped(false), m_sinceNull(0), m_lockFps(0), m_lockIv(0), m_lockCore(false), m_deint(0), m_field(0) { for(int i=0;i<16;i++) m_pad[i]=0; m_axis[0][0]=m_axis[0][1]=m_axis[1][0]=m_axis[1][1]=0; m_key[0]=m_key[1]=0; m_analogPad=false; }
     bool m_halfSkip, m_hsToggle;
+    bool m_willRepeat, m_convSkipped; unsigned m_sinceNull;
     int m_deint, m_field; QByteArray m_dbuf;
     QMap<QByteArray, bool> m_asked;
     int m_lockFps, m_lockIv; bool m_lockCore;
