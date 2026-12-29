@@ -15,7 +15,7 @@
 
 // Kelompok tombol layar yang posisinya bisa digeser
 // Urutan angka dipertahankan agar posisi tersimpan lama tetap cocok (2=L1, 3=R1, 4=Select, 5=MENU, 6=PAD)
-enum { G_DPAD = 0, G_ACTION, G_L1, G_R1, G_SELECT, G_MENU, G_PAD, G_L2, G_START, G_R2, G_MACRO1, G_MACRO2, G_LSTICK, G_RSTICK, G_COUNT };
+enum { G_DPAD = 0, G_ACTION, G_L1, G_R1, G_SELECT, G_MENU, G_PAD, G_L2, G_START, G_R2, G_MACRO1, G_MACRO2, G_LSTICK, G_RSTICK, G_SWAP, G_COUNT };
 
 class GlSurface;   // permukaan OpenGL ES (QGLWidget), hanya dibuat bila GPU = ON
 
@@ -66,6 +66,10 @@ private:
     bool m_stickHeld[2]; QPoint m_stickPt[2];
     void updateSticks(QList<QPoint>& pts);
     void paintSticks(QPainter& p);
+    bool m_swapOn, m_stickMode, m_swapHeld, m_uiLayer;   // tombol beralih D-pad <-> analog kiri; m_uiLayer: lapisan GL yang di-cache
+    QPixmap m_pmKnob[2];
+    QRect knobRect(int i) const;
+    void dynSprites(QList<QPair<QPixmap, QPoint> >& out) const;   // yang berubah saat disentuh (digambar GPU terpisah)
     QPoint m_off[G_COUNT];          // pergeseran tiap kelompok tombol layar
     // Editor posisi
     bool m_editing; int m_dragGrp; QPoint m_dragStart, m_dragOff0;
