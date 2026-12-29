@@ -25,7 +25,7 @@ symbian {
 
     # Static lib core hasil build patch symbian-platform
     MMP_RULES += "STATICLIBRARY pcsx_rearmed_libretro_symbian.lib"
-    LIBS += -llibc -llibm -lmediaclientaudiostream -lws32 -lcone
+    LIBS += -lhal -llibc -llibm -lmediaclientaudiostream -lws32 -lcone
     INCLUDEPATH += $$MW_LAYER_SYSTEMINCLUDE
     INCLUDEPATH += $$PWD/core/include
     ICON = icon.svg
@@ -35,5 +35,5 @@ symbian {
     DEPLOYMENT += npsx_deployment
 }
 
-SOURCES += src/main.cpp src/core.cpp src/emuwidget.cpp src/coverflow.cpp src/library.cpp src/unwind_stubs.cpp src/filters.cpp src/symbian_jit.cpp src/symbian_audio.cpp
-HEADERS += src/filters.h src/core.h src/emuwidget.h src/coverflow.h src/library.h
+SOURCES += src/main.cpp src/core.cpp src/emuwidget.cpp src/coverflow.cpp src/library.cpp src/unwind_stubs.cpp src/filters.cpp src/symbian_jit.cpp src/symbian_audio.cpp src/prof.cpp
+HEADERS += src/filters.h src/core.h src/emuwidget.h src/coverflow.h src/library.h src/prof.h
