@@ -187,10 +187,11 @@ static void deinterlace565(const uchar* src, size_t pitch, quint16* dst, unsigne
 void Core::videoCb(const void* d, unsigned w, unsigned h, size_t pitch) {
     npsx_prof_video(d, w, h);
     Core& c = get();
-    if (!d) { c.m_sinceNull = 0; return; }            // frame di-skip oleh core
+    if (!d) { c.m_sinceNull = 0; ++c.m_skipRun; return; }            // frame di-skip oleh core
     ++c.m_sinceNull;
     ProfScope prof(PROF_VIDEO);
-    if (c.m_halfSkip) { c.m_hsToggle = !c.m_hsToggle; c.setVar("pcsx_rearmed_frameskip_interval", c.m_hsToggle ? "2" : "1"); }
+    if (c.m_skipRun > 0) c.m_hsToggle = !c.m_hsToggle;   // selesai satu rangkaian skip: ganti batas 1 <-> 2
+    c.m_skipRun = 0;
     if (c.m_inBoot) {   // BIOS dianggap selesai saat layar 640 kembali ke resolusi game
         ++c.m_bootCount;
         if (w >= 512 && h > 256) c.m_seenHi = true;
@@ -447,7 +448,10 @@ void Core::runFrame() {
     if (!m_running) return;
     if (m_absCb) {                                  // laporkan isi buffer audio -> auto frameskip core
         unsigned occ = (unsigned)npsx_audio_fill();
-        m_absCb(true, occ, occ < 30);
+        bool under = occ < 30;
+        // Frameskip 1.5: batas lompat digilir 1 <-> 2 lewat sinyal ini, opsi core tidak diubah-ubah
+        if (m_halfSkip) under = (m_hsForced || under) && m_skipRun < (m_hsToggle ? 2 : 1);
+        m_absCb(true, occ, under);
     }
     npsx_prof_frame();
     { ProfScope prof(PROF_RUN); retro_run(); }
