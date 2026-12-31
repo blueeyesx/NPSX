@@ -186,22 +186,16 @@ static void deinterlace565(const uchar* src, size_t pitch, quint16* dst, unsigne
 
 void Core::videoCb(const void* d, unsigned w, unsigned h, size_t pitch) {
     npsx_prof_video(d, w, h);
-    Core& c = get();
-    if (!d) { c.m_sinceNull = 0; ++c.m_skipRun; return; }            // frame di-skip oleh core
-    ++c.m_sinceNull;
+    if (!d) return;                                   // frame di-skip oleh core
     ProfScope prof(PROF_VIDEO);
-    if (c.m_skipRun > 0) c.m_hsToggle = !c.m_hsToggle;   // selesai satu rangkaian skip: ganti batas 1 <-> 2
-    c.m_skipRun = 0;
+    Core& c = get();
+    if (c.m_halfSkip) { c.m_hsToggle = !c.m_hsToggle; c.setVar("pcsx_rearmed_frameskip_interval", c.m_hsToggle ? "2" : "1"); }
     if (c.m_inBoot) {   // BIOS dianggap selesai saat layar 640 kembali ke resolusi game
         ++c.m_bootCount;
         if (w >= 512 && h > 256) c.m_seenHi = true;
         else if (c.m_seenHi || c.m_bootCount > 600) c.m_inBoot = false;
         if (c.m_bootCount > 1800) c.m_inBoot = false;   // pengaman (game yang tetap hi-res)
     }
-    // Saat mengejar (2 frame per tick) hanya gambar terakhir yang tampil: jangan salin yang pertama.
-    // Hanya bila core sedang tidak men-skip frame, agar layar tidak pernah kehilangan gambar.
-    if (c.m_willRepeat && !c.m_convSkipped && !c.m_deint && c.m_sinceNull > 8) { c.m_convSkipped = true; return; }
-    c.m_convSkipped = false;
     if (c.m_deint && h > 256 && w && c.m_fmt == RETRO_PIXEL_FORMAT_RGB565) {
         c.m_dbuf.resize(w * h * 2);
         c.m_field ^= 1;
@@ -448,10 +442,7 @@ void Core::runFrame() {
     if (!m_running) return;
     if (m_absCb) {                                  // laporkan isi buffer audio -> auto frameskip core
         unsigned occ = (unsigned)npsx_audio_fill();
-        bool under = occ < 30;
-        // Frameskip 1.5: batas lompat digilir 1 <-> 2 lewat sinyal ini, opsi core tidak diubah-ubah
-        if (m_halfSkip) under = (m_hsForced || under) && m_skipRun < (m_hsToggle ? 2 : 1);
-        m_absCb(true, occ, under);
+        m_absCb(true, occ, occ < 30);
     }
     npsx_prof_frame();
     { ProfScope prof(PROF_RUN); retro_run(); }

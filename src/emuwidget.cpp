@@ -850,13 +850,9 @@ void EmuWidget::applySettings() {
     c.setDeint(m_deint);
     c.setVar("pcsx_rearmed_cd_turbo", m_cdTurbo ? "enabled" : "disabled");
     c.setFpsLock(m_fpsLock);
-    c.setHalfSkip(m_fpsLock == 0 && m_skip == 4, !m_autoSkip);          // 4 = Frameskip 1.5 (Auto: batas maksimum digilir 1 <-> 2)
+    c.setHalfSkip(m_fpsLock == 0 && m_skip == 4);          // 4 = Frameskip 1.5 (Auto: batas maksimum digilir 1 <-> 2)
     if (m_fpsLock > 0) {
         // Kunci FPS aktif: frameskip diatur oleh Core::updateLock (sekali, bukan per frame)
-    } else if (m_skip == 4) {
-        // 1.5: core mode "auto" dengan batas 2; Core::runFrame yang menggilir 1 <-> 2
-        c.setVar("pcsx_rearmed_frameskip_type", "auto");
-        c.setVar("pcsx_rearmed_frameskip_interval", "2");
     } else if (m_autoSkip) {
         c.setVar("pcsx_rearmed_frameskip_type", "auto");
         c.setVar("pcsx_rearmed_frameskip_interval", m_skip == 3 ? "3" : (m_skip == 2 ? "2" : "1"));   // Auto ON: batas maksimum lompat frame
@@ -864,7 +860,7 @@ void EmuWidget::applySettings() {
         c.setVar("pcsx_rearmed_frameskip_type", "disabled");
     } else {
         c.setVar("pcsx_rearmed_frameskip_type", "fixed_interval");
-        c.setVar("pcsx_rearmed_frameskip_interval", m_skip == 1 ? "1" : (m_skip == 2 ? "2" : "3"));
+        c.setVar("pcsx_rearmed_frameskip_interval", (m_skip == 1 || m_skip == 4) ? "1" : (m_skip == 2 ? "2" : "3"));
     }
 }
 
@@ -1014,9 +1010,7 @@ void EmuWidget::frame() {              // pacing dengan catch-up agar kompensasi
     qint64 step = (qint64)(1000000.0 / Core::get().fps());
     int caught = 0;
     while (now >= m_next && caught < 2) {
-        Core::get().setWillRepeat(caught == 0 && now >= m_next + step);
         Core::get().runFrame();
-        Core::get().setWillRepeat(false);
         ++m_fpsRun;
         ++caught;
         m_next += step;
