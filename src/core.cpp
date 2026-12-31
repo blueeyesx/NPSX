@@ -186,9 +186,10 @@ static void deinterlace565(const uchar* src, size_t pitch, quint16* dst, unsigne
 
 void Core::videoCb(const void* d, unsigned w, unsigned h, size_t pitch) {
     npsx_prof_video(d, w, h);
-    if (!d) return;                                   // frame di-skip oleh core
-    ProfScope prof(PROF_VIDEO);
     Core& c = get();
+    if (!d) { c.m_sinceNull = 0; return; }            // frame di-skip oleh core
+    ++c.m_sinceNull;
+    ProfScope prof(PROF_VIDEO);
     if (c.m_halfSkip) { c.m_hsToggle = !c.m_hsToggle; c.setVar("pcsx_rearmed_frameskip_interval", c.m_hsToggle ? "2" : "1"); }
     if (c.m_inBoot) {   // BIOS dianggap selesai saat layar 640 kembali ke resolusi game
         ++c.m_bootCount;
@@ -196,6 +197,10 @@ void Core::videoCb(const void* d, unsigned w, unsigned h, size_t pitch) {
         else if (c.m_seenHi || c.m_bootCount > 600) c.m_inBoot = false;
         if (c.m_bootCount > 1800) c.m_inBoot = false;   // pengaman (game yang tetap hi-res)
     }
+    // Saat mengejar (2 frame per tick) hanya gambar terakhir yang tampil: jangan salin yang pertama.
+    // Hanya bila core sedang tidak men-skip frame, agar layar tidak pernah kehilangan gambar.
+    if (c.m_willRepeat && !c.m_convSkipped && !c.m_deint && c.m_sinceNull > 8) { c.m_convSkipped = true; return; }
+    c.m_convSkipped = false;
     if (c.m_deint && h > 256 && w && c.m_fmt == RETRO_PIXEL_FORMAT_RGB565) {
         c.m_dbuf.resize(w * h * 2);
         c.m_field ^= 1;
